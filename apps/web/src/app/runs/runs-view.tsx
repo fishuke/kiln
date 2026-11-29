@@ -23,7 +23,7 @@ type FactoryOpt = { id: string; name: string; alias: string };
 const SETUP_KEY = "kiln.runs.setup";
 const QUICK: { key: "mine" | RunStatus; label: string }[] = [{ key: "mine", label: "My runs" }, ...RUN_STATUSES.map((s) => ({ key: s, label: STATUS_LABEL[s] }))];
 
-export function RunsView({ rows, me, factories, setup }: { rows: RunRow[]; me: string; factories: FactoryOpt[]; setup: SetupTask[] }) {
+export function RunsView({ rows, me, meAlso = [], factories, setup }: { rows: RunRow[]; me: string; meAlso?: string[]; factories: FactoryOpt[]; setup: SetupTask[] }) {
   const router = useRouter();
   const sp = useSearchParams();
   const [, startTransition] = useTransition();
@@ -56,7 +56,7 @@ export function RunsView({ rows, me, factories, setup }: { rows: RunRow[]; me: s
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [q]);
 
-  const shown = useMemo(() => filterRows(rows, { ...filters, q, me }), [rows, filters, q, me]);
+  const shown = useMemo(() => filterRows(rows, { ...filters, q, me, meAlso }), [rows, filters, q, me, meAlso]);
   const agents = useMemo(() => [...new Set(collectAgents(rows))].sort(), [rows]);
   const creators = useMemo(() => [...new Set(rows.map((r) => r.creator).filter(Boolean))].sort(), [rows]);
 

@@ -864,7 +864,7 @@ export class RunService {
       sandbox = await provider.create({
         registryAuth: p.registryAuth,
         runner,
-        repos: await Promise.all(repos.map(async (r) => ({ name: r.name, url: this.k.forge.cloneUrl(r, await this.cloneToken(run.id, r, token)) }))),
+        repos: await Promise.all(repos.map(async (r) => ({ name: r.name, url: this.k.integrations.forgeFor(r).cloneUrl(r, await this.cloneToken(run.id, r, token)) }))),
         env: { KILN_RUN_ID: run.id },
         labels: { "kiln.dev/run": run.id, "kiln.dev/factory": input.factory },
         deniedHosts: p.deniedHosts,
@@ -1006,7 +1006,7 @@ export class RunService {
       prompt: input.prompt,
       skills,
       runner,
-      repos: repos.map((r) => ({ name: r.name, key: repoKey(r), url: this.k.forge.cloneUrl(r, token) })),
+      repos: repos.map((r) => ({ name: r.name, key: repoKey(r), url: this.k.integrations.forgeFor(r).cloneUrl(r, token) })),
       branch: input.branch,
       pinned: input.pinned,
       files: input.files ?? {},
@@ -1137,7 +1137,7 @@ export class RunService {
 
   /** The forge's sandbox credential for a repository (GitHub: repo-scoped, an hour), else the run token. */
   private async cloneToken(runId: string, repo: RepoRef, runToken: string) {
-    const t = await this.k.forge.sandboxToken?.(repo);
+    const t = await this.k.integrations.forgeFor(repo).sandboxToken?.(repo);
     if (!t) return runToken;
     this.forgeTokens.set(runId, [...(this.forgeTokens.get(runId) ?? []), t]);
     return t;

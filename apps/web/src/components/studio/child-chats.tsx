@@ -12,6 +12,7 @@ import { cn } from "@/lib/utils";
 
 export const RUN_STATUS_LABEL: Record<RunStatus, string> = {
   running: "Running",
+  awaiting_merge: "To merge",
   blocked: "Needs you",
   complete: "Done",
   failed: "Failed",

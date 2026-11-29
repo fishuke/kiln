@@ -1,4 +1,8 @@
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { FakeHarness, type FakeScriptContext, type HarnessAdapter } from "@kiln/harness";
+import { FakeSandboxProvider } from "@kiln/sandbox/testing";
 import { describe, expect, it } from "vitest";
 import { fakeAgentScript } from "./fake-agents";
 import { createTestKiln, sampleTree, waitFor } from "./testing";
@@ -134,6 +138,37 @@ describe("follow-ups on a finished run (F11)", { timeout: 90_000 }, () => {
     expect(continuations).toHaveLength(1);
     await until(() => kiln.runs.get(continuations[0]!.id)!.status === "succeeded");
     expect(kiln.runs.get(continuations[0]!.id)!.summary).toBe("heard 3");
+  });
+
+  it("continue a run whose agent is done while it gives its workspace back, instead of steering an agent that is gone", async () => {
+    const shared = await new FakeSandboxProvider(mkdtempSync(join(tmpdir(), "kiln-shared-"))).create({
+      runner: { image: "node:22", backend: "docker", setupCommands: [], egress: [] },
+      repos: [],
+    });
+    await shared.exec("mkdir -p work && cd work && git init -q -b main", { trusted: true });
+    const harness = new FakeHarness(async (ctx) => ({ summary: ctx.opts.prompt.includes("## Follow-up") ? "resolved" : "first" }));
+    let reply: Promise<{ delivered: string; run: Run }> | undefined;
+    let kiln!: TestKiln;
+    ({ kiln } = createTestKiln({
+      harness: () => harness,
+      workspaces: {
+        acquire: async () => ({ sandbox: shared, cwd: "work" }),
+        // Like Studio applying a turn in cowboy mode: giving the workspace back can send the chat's next message.
+        release: async (run) => {
+          if (!run.continuationOf) reply = kiln.runs.followup(run.id, { message: "resolve the conflict", by: "studio" });
+          await reply;
+        },
+      },
+    }));
+    const sha = kiln.defs.require("webapp").appliedSha!;
+    const first = await kiln.runs.execute({ factory: "webapp", sha, agent: "implement", prompt: "build it", push: false });
+    const r = await reply!;
+    expect(r.delivered).toBe("continued");
+    expect(r.run.continuationOf).toBe(first.id);
+    expect(kiln.runs.get(first.id)!.steering ?? []).toEqual([]);
+    await until(() => kiln.runs.get(r.run.id)!.status === "succeeded");
+    expect(kiln.runs.get(r.run.id)!.summary).toBe("resolved");
+    await shared.destroy();
   });
 });
 

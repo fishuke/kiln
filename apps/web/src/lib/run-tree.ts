@@ -7,9 +7,10 @@ import { planView, type PlanLike, type TaskLike } from "./run-plan";
  * Pure functions only: the page and the tests share them.
  */
 
-export type RunStatus = "running" | "complete" | "failed" | "blocked" | "cancelled";
-export const RUN_STATUSES: RunStatus[] = ["running", "complete", "failed", "blocked", "cancelled"];
-export const STATUS_LABEL: Record<RunStatus, string> = { running: "Running", complete: "Complete", failed: "Failed", blocked: "Blocked", cancelled: "Cancelled" };
+/** `awaiting_merge` is a task handed off with a pull request: the agents are done, a person still has to merge. */
+export type RunStatus = "running" | "awaiting_merge" | "complete" | "failed" | "blocked" | "cancelled";
+export const RUN_STATUSES: RunStatus[] = ["running", "awaiting_merge", "complete", "failed", "blocked", "cancelled"];
+export const STATUS_LABEL: Record<RunStatus, string> = { running: "Running", awaiting_merge: "Awaiting merge", complete: "Complete", failed: "Failed", blocked: "Blocked", cancelled: "Cancelled" };
 
 export type ArtifactLike = { kind: string; name: string; url: string; key?: string; contentType?: string };
 
@@ -90,6 +91,7 @@ const WAITING_STATES = ["awaiting_spec", "awaiting_preview", "blocked"];
 export function workItemStatus(state: string): RunStatus {
   if (RUNNING_STATES.includes(state)) return "running";
   if (WAITING_STATES.includes(state)) return "blocked";
+  if (state === "handed_off") return "awaiting_merge";
   if (state === "failed") return "failed";
   if (state === "cancelled") return "cancelled";
   return "complete";
@@ -269,7 +271,7 @@ export function buildRunRows(workItems: WorkItemLike[], runs: RunLike[]): RunRow
       href: `/runs/${wi.id}`,
       title: wi.title,
       status: workItemStatus(wi.state),
-      ...(wi.blockedReason ? { statusNote: wi.blockedReason } : {}),
+      ...(wi.blockedReason ? { statusNote: wi.blockedReason } : wi.state === "handed_off" && wi.pr ? { statusNote: `Waiting for ${wi.pr.repo}#${wi.pr.number} to merge` } : {}),
       ...(plan ? { progress: `${plan.current ? `${plan.current} · ` : ""}${plan.done}/${plan.total}` } : {}),
       factory: wi.factory,
       agent: "foreman",
@@ -302,6 +304,8 @@ export type SortKey = "updated" | "created" | "title" | "agent";
 export type RunFilters = {
   mine?: boolean;
   me?: string;
+  /** Other names that are also me for "My runs": my linked accounts' handles, such as a GitHub login. */
+  meAlso?: string[];
   status?: RunStatus[];
   agent?: string[];
   factory?: string[];
@@ -330,7 +334,7 @@ export function filterRows(rows: RunRow[], f: RunFilters): RunRow[] {
   const q = f.q?.trim().toLowerCase();
   const out: RunRow[] = [];
   for (const row of rows) {
-    if (f.mine && f.me && row.creator !== f.me) continue;
+    if (f.mine && f.me && row.creator !== f.me && !f.meAlso?.some((m) => m.toLowerCase() === row.creator.toLowerCase())) continue;
     if (f.creator?.length && !f.creator.includes(row.creator)) continue;
     if (f.factory?.length && !f.factory.includes(row.factory)) continue;
     const day = row.createdAt.slice(0, 10);
@@ -369,7 +373,7 @@ export function sortRows(rows: RunRow[], key: SortKey, dir: "asc" | "desc"): Run
 const list = (v: string | null | undefined) => (v ? v.split(",").filter(Boolean) : undefined);
 
 /** Statuses the default view shows: finished work (Complete, Cancelled) is hidden until asked for. */
-export const DEFAULT_STATUSES: RunStatus[] = ["running", "failed", "blocked"];
+export const DEFAULT_STATUSES: RunStatus[] = ["running", "awaiting_merge", "failed", "blocked"];
 
 /** Reads the Runs filters from the URL. With no parameters at all, "My runs" and the active statuses are on. */
 export function parseRunFilters(sp: URLSearchParams | Record<string, string | string[] | undefined>): RunFilters {

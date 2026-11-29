@@ -1,4 +1,5 @@
 import { StudioClientError, type StudioClient } from "./client";
+import { FakeContext } from "./fake-context";
 import { defaultShipMode } from "./model";
 import type {
   Activity,
@@ -31,6 +32,8 @@ export type FakeOptions = {
   stepMs?: number;
   /** Base URL of the fake preview route. */
   previewBase?: string;
+  /** False keeps the Context local instead of syncing it between browser tabs (tests). */
+  channel?: boolean;
 };
 
 export type FakeScenario = "empty" | "demo" | "none";
@@ -59,12 +62,23 @@ export class FakeStudioClient implements StudioClient {
   private readonly schedule: (fn: () => void, ms: number) => void;
   private readonly stepMs: number;
   private readonly previewBase: string;
+  /** The Context page's side of the fake (docs/specs/studio-context.md). */
+  readonly context: FakeContext;
 
   constructor(opts: FakeOptions = {}) {
     this.now = opts.now ?? (() => new Date());
     this.schedule = opts.schedule ?? ((fn, ms) => void setTimeout(fn, ms));
     this.stepMs = opts.stepMs ?? 700;
     this.previewBase = opts.previewBase ?? "/api/studio/fake-preview";
+    this.context = new FakeContext({
+      now: this.now,
+      schedule: this.schedule,
+      stepMs: this.stepMs,
+      id: (prefix) => this.id(prefix),
+      app: (id) => this.appsById.get(id),
+      previewBase: this.previewBase,
+      channel: opts.channel ?? true,
+    });
   }
 
   subscribe(listener: () => void): () => void {
@@ -147,7 +161,10 @@ export class FakeStudioClient implements StudioClient {
     this.appsById.set(id, rest);
     this.patchApp(id, { status: "ready" });
     this.addVersion(id, { title, kind: "initial" });
-    if (firstPrompt) void this.newChat(id, { prompt: firstPrompt.text });
+    if (!firstPrompt) return;
+    // Like the server with KILN_STUDIO_CONTEXT=1: on the Context page the prompt goes to the Context agent.
+    if (this.context.isOpen(id)) void this.context.prompt(id, firstPrompt.text);
+    else void this.newChat(id, { prompt: firstPrompt.text });
   }
 
   private patchApp(id: string, patch: Partial<StudioApp>) {
@@ -195,7 +212,9 @@ export class FakeStudioClient implements StudioClient {
   }
 
   async deleteApp(id: string): Promise<void> {
-    this.failed(id, "deleted");
+    const p = this.must(this.appsById.get(id), "App");
+    if (p.status === "creating") throw new StudioClientError("the App is still being set up; delete it once that is done", 409);
+    if ([...this.chats.values()].some((c) => c.appId === id && c.status === "working")) throw new StudioClientError("the agent is working in this App; stop it first", 409);
     for (const c of [...this.chats.values()]) if (c.appId === id) this.chats.delete(c.id);
     for (const v of [...this.versions.values()]) if (v.appId === id) this.versions.delete(v.id);
     this.appsById.delete(id);
@@ -581,6 +600,7 @@ export class FakeStudioClient implements StudioClient {
       updatedAt: at(2900),
     });
     if (scenario === "empty") return project.id;
+    this.context.seedApp = project.id;
 
     const chat = (id: string, title: string, minAgo: number, port: number): Chat => ({
       id,

@@ -22,6 +22,7 @@ import { streamSSE } from "hono/streaming";
 import { z } from "zod";
 import { HttpError, type Env, type RouteContext } from "../app";
 import type { Route } from "../openapi";
+import { contextFor, contextRepoFiles, contextRoutes, registerContext } from "./studio-context";
 import { previewConfig, previewUrlFor, setPreviewResolver } from "./studio-preview";
 import { otelStudioTracer, reportError } from "../trace-context";
 
@@ -114,7 +115,7 @@ export const routes: Route[] = [
   {
     method: "delete",
     path: "/api/v1/studio/apps/{id}",
-    summary: "Delete a failed App: its sandbox, chats, turns and versions",
+    summary: "Delete an App the agent isn't working in: its sandbox, chats, turns, versions and Context (its repository stays)",
     scope: "send",
     tag: S,
   },
@@ -180,6 +181,7 @@ export const routes: Route[] = [
     scope: "send",
     tag: S,
   },
+  ...contextRoutes,
 ];
 
 /** Tools that only read (or only move the caller's screen). */
@@ -209,7 +211,7 @@ export function studioFor(kiln: Kiln): Studio | undefined {
     services.set(kiln, null);
     return undefined;
   }
-  const studio = new Studio({
+  const studio: Studio = new Studio({
     store: kiln.store,
     objects: kiln.objects,
     bus: kiln.bus,
@@ -234,6 +236,10 @@ export function studioFor(kiln: Kiln): Studio | undefined {
     image: process.env.KILN_STUDIO_IMAGE || kiln.options.defaultImage || DEFAULT_RUNNER_IMAGE,
     previewUrl: previewUrlFor(),
     tracer: otelStudioTracer(),
+    // With the Context page on, the prompt an App was created with starts the Context agent, not a chat the page never shows.
+    ...(process.env.KILN_STUDIO_CONTEXT === "1"
+      ? { firstPrompt: (app: { id: string; createdBy: string; team: string }, p: { text: string }): Promise<unknown> => contextFor(kiln, studio).prompt(app.id, { user: app.createdBy, team: app.team, mayWrite: true }, p.text) }
+      : {}),
     ...(previewConfig() ? { previewDomain: process.env.KILN_STUDIO_PREVIEW_DOMAIN!.trim() } : {}),
     ...(process.env.KILN_STUDIO_TEMPLATES?.trim() ? { templatesDir: process.env.KILN_STUDIO_TEMPLATES.trim() } : {}),
     ...over,
@@ -275,6 +281,8 @@ export function shipperFor(kiln: Kiln): Shipper | undefined {
     policyOf: (app) => definitions.policy(targetOf(app)),
     mergeGate: kiln.mergeGate,
     ...(kiln.preview ? { previews: kiln.preview } : {}),
+    // On every push the Context goes along as docs/context.md and docs/context.json, once it has a fragment.
+    repoFiles: async (app) => contextRepoFiles(await contextFor(kiln, studio).export(app.id)),
     audit: (actor, action, target, details) => kiln.audit(actor, action, target, details),
   });
   shipper.start();
@@ -292,7 +300,7 @@ export function shipperFor(kiln: Kiln): Shipper | undefined {
   return shipper;
 }
 
-const STATUS: Record<StudioErrorCode, 400 | 404 | 409 | 503> = { not_found: 404, invalid: 400, busy: 409, conflict: 409, unavailable: 503 };
+const STATUS: Record<StudioErrorCode, 400 | 403 | 404 | 409 | 503> = { not_found: 404, invalid: 400, busy: 409, conflict: 409, unavailable: 503, forbidden: 403 };
 
 /** Studio's REST routes (docs/specs/studio.md). Every route acts as a signed-in user in their current team, with a team-wide scope. */
 export function register(ctx: RouteContext) {
@@ -360,6 +368,9 @@ export function register(ctx: RouteContext) {
     };
   const id = (c: Context<Env>) => c.req.param("id")!;
 
+  // The Context (ADR-019).
+  registerContext(ctx, { studio, wrap });
+
   app.get(
     "/api/v1/studio/apps",
     wrap((c) => c.json({ apps: studio().listApps(caller(c, "read").team) })),
@@ -424,6 +435,7 @@ export function register(ctx: RouteContext) {
     wrap(async (c) => {
       ownApp(c, id(c), "send");
       await studio().deleteApp(id(c));
+      await contextFor(kiln, studio()).forget(id(c));
       return c.body(null, 204);
     }),
   );

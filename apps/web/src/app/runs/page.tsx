@@ -35,7 +35,7 @@ export default async function RunsPage() {
     <>
       <AutoRefresh enabled={live} ms={4000} />
       <Suspense fallback={<RunsLoading />}>
-        <RunsView rows={rows} me={me?.subject ?? ""} factories={factories.map((f) => ({ id: f.id, name: f.name, alias: f.alias }))} setup={setup} />
+        <RunsView rows={rows} me={me?.subject ?? ""} meAlso={(me?.user?.linkedAccounts ?? []).flatMap((a) => (a.handle ? [a.handle] : []))} factories={factories.map((f) => ({ id: f.id, name: f.name, alias: f.alias }))} setup={setup} />
       </Suspense>
     </>
   );

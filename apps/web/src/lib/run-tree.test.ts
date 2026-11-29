@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildRunRows, canCancel, runSource, runTitle, filterRows, longDuration, mediaChipLabel, parseRunFilters, presetRange, relativeTime, runFiltersToQuery, shortDuration, sourceLabel, stepCount, workItemStatus, type RunLike, type WorkItemLike } from "./run-tree";
+import { buildRunRows, canCancel, DEFAULT_STATUSES, runSource, runTitle, filterRows, longDuration, mediaChipLabel, parseRunFilters, presetRange, relativeTime, runFiltersToQuery, shortDuration, sourceLabel, stepCount, workItemStatus, type RunLike, type WorkItemLike } from "./run-tree";
 
 const wi = (id: string, over: Partial<WorkItemLike> = {}): WorkItemLike => ({
   id,
@@ -35,6 +35,13 @@ describe("buildRunRows", () => {
     expect(root!.videos).toBe(1);
     expect(root!.children[0]!.title).toBe("Triage");
     expect(root!.children[0]!.source).toBe("orchestration");
+  });
+
+  it("keeps a handed-off task open until its pull request merges", () => {
+    const [root] = buildRunRows([wi("wi_1", { state: "handed_off", pr: { repo: "o/r", number: 7, url: "https://x/pr/7" } })], []);
+    expect(root!.status).toBe("awaiting_merge");
+    expect(root!.statusNote).toBe("Waiting for o/r#7 to merge");
+    expect(DEFAULT_STATUSES).toContain("awaiting_merge");
   });
 
   it("folds repeated attempts of a step into one row showing the latest", () => {
@@ -90,6 +97,13 @@ describe("filterRows", () => {
     expect(filterRows(rows, { mine: true, me: "me@kiln.local" }).map((r) => r.id)).toEqual(["wi_a"]);
   });
 
+  it("counts work started from my linked accounts as mine", () => {
+    const fromGitHub = buildRunRows([wi("wi_c", { title: "Gamma", state: "building", requester: "MPVVliet" })], []);
+    const all = [...rows, ...fromGitHub];
+    expect(filterRows(all, { mine: true, me: "me@kiln.local", meAlso: ["mpvvliet"] }).map((r) => r.id).sort()).toEqual(["wi_a", "wi_c"]);
+    expect(filterRows(all, { mine: true, me: "me@kiln.local" }).map((r) => r.id)).toEqual(["wi_a"]);
+  });
+
   it("keeps a parent when only a child matches the status", () => {
     const out = filterRows(rows, { status: ["failed"] });
     expect(out.map((r) => r.id).sort()).toEqual(["wi_a", "wi_b"]);
@@ -128,8 +142,8 @@ describe("URL state", () => {
     expect(parseRunFilters(new URLSearchParams("all=1")).mine).toBe(false);
   });
 
-  it("hides completed and cancelled runs by default", () => {
-    expect(parseRunFilters(new URLSearchParams("")).status).toEqual(["running", "failed", "blocked"]);
+  it("hides completed and cancelled runs by default, but not work waiting for a merge", () => {
+    expect(parseRunFilters(new URLSearchParams("")).status).toEqual(["running", "awaiting_merge", "failed", "blocked"]);
     expect(parseRunFilters(new URLSearchParams("all=1")).status).toBeUndefined();
     expect(parseRunFilters(new URLSearchParams("status=complete")).status).toEqual(["complete"]);
   });
@@ -155,7 +169,8 @@ describe("labels", () => {
     expect(sourceLabel("GITHUB_ACTION")).toBe("GitHub Action");
     expect(workItemStatus("awaiting_spec")).toBe("blocked");
     expect(workItemStatus("building")).toBe("running");
-    expect(workItemStatus("handed_off")).toBe("complete");
+    expect(workItemStatus("handed_off")).toBe("awaiting_merge");
+    expect(workItemStatus("complete")).toBe("complete");
   });
   it("times", () => {
     const now = new Date("2026-10-20T12:00:00Z").getTime();

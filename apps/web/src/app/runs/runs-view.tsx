@@ -23,7 +23,7 @@ type FactoryOpt = { id: string; name: string; alias: string };
 const SETUP_KEY = "kiln.runs.setup";
 const QUICK: { key: "mine" | RunStatus; label: string }[] = [{ key: "mine", label: "My runs" }, ...RUN_STATUSES.map((s) => ({ key: s, label: STATUS_LABEL[s] }))];
 
-export function RunsView({ rows, me, factories, setup }: { rows: RunRow[]; me: string; factories: FactoryOpt[]; setup: SetupTask[] }) {
+export function RunsView({ rows, me, meAlso = [], factories, setup }: { rows: RunRow[]; me: string; meAlso?: string[]; factories: FactoryOpt[]; setup: SetupTask[] }) {
   const router = useRouter();
   const sp = useSearchParams();
   const [, startTransition] = useTransition();
@@ -56,7 +56,7 @@ export function RunsView({ rows, me, factories, setup }: { rows: RunRow[]; me: s
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [q]);
 
-  const shown = useMemo(() => filterRows(rows, { ...filters, q, me }), [rows, filters, q, me]);
+  const shown = useMemo(() => filterRows(rows, { ...filters, q, me, meAlso }), [rows, filters, q, me, meAlso]);
   const agents = useMemo(() => [...new Set(collectAgents(rows))].sort(), [rows]);
   const creators = useMemo(() => [...new Set(rows.map((r) => r.creator).filter(Boolean))].sort(), [rows]);
 
@@ -298,8 +298,8 @@ function RunTreeRow({ row, depth, expanded, onToggle, onCancel }: { row: RunRow;
 }
 
 /** A task's status in words; "Needs you" because a blocked task waits on a person. */
-const ROOT_STATUS_LABEL: Record<RunStatus, string> = { running: "Running", blocked: "Needs you", failed: "Failed", complete: "Done", cancelled: "Cancelled" };
-const STATUS_TEXT: Record<RunStatus, string> = { running: "text-violet-600 dark:text-violet-400", blocked: "text-orange-600 dark:text-orange-400", failed: "text-pink-600 dark:text-pink-400", complete: "text-emerald-600 dark:text-emerald-400", cancelled: "text-muted-foreground" };
+const ROOT_STATUS_LABEL: Record<RunStatus, string> = { running: "Running", awaiting_merge: "To merge", blocked: "Needs you", failed: "Failed", complete: "Done", cancelled: "Cancelled" };
+const STATUS_TEXT: Record<RunStatus, string> = { running: "text-violet-600 dark:text-violet-400", awaiting_merge: "text-sky-600 dark:text-sky-400", blocked: "text-orange-600 dark:text-orange-400", failed: "text-pink-600 dark:text-pink-400", complete: "text-emerald-600 dark:text-emerald-400", cancelled: "text-muted-foreground" };
 
 function SortMenu({ sort, dir, onChange }: { sort: SortKey; dir: "asc" | "desc"; onChange: (s: SortKey, d: "asc" | "desc") => void }) {
   return (

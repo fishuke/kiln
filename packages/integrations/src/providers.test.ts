@@ -187,6 +187,10 @@ describe("gitlab", () => {
     expect(await forge.readTree({ owner: "acme", name: "api" })).toEqual({ "factory.yaml": "name: x\n" });
     expect(forge.cloneUrl({ owner: "acme", name: "api" }, "t")).toBe("https://oauth2:t@git.acme.test/acme/api.git");
   });
+  it("gives sandboxes its token to clone and push with", async () => {
+    expect(await new GitLabForge({ token: "glpat" }).sandboxToken({ owner: "acme", name: "api" })).toBe("glpat");
+    expect(await new GitLabForge({ token: async () => "minted" }).sandboxToken({ owner: "acme", name: "api" })).toBe("minted");
+  });
 });
 
 describe("azure devops", () => {

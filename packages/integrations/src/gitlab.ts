@@ -120,6 +120,11 @@ export class GitLabForge implements Forge {
     };
   }
 
+  /** What a sandbox clones and pushes with: the forge's own token (GitLab has no repo-scoped tokens here yet). */
+  async sandboxToken(_repo: RepoRef): Promise<string> {
+    return resolveToken(this.options.token);
+  }
+
   cloneUrl(repo: RepoRef, token?: string) {
     const host = this.base.replace(/^https?:\/\//, "");
     return token ? `https://oauth2:${token}@${host}/${repoKey(repo)}.git` : `${this.base}/${repoKey(repo)}.git`;

@@ -1,6 +1,7 @@
 import { BUILTIN_DECISIONS, runDecision, top } from "@kiln/decide";
 import type { ResolvedFactory } from "@kiln/definitions";
 import { collectPlaywrightEvidence, criteriaCovered, previewCard } from "@kiln/evidence";
+import type { RepoRef } from "@kiln/integrations";
 import { evalBool, type Decision, type PipelineStage } from "@kiln/schema";
 import { foremanPrompt, movesWork, parseActions, type ForemanActions } from "./agent-foreman";
 import { correlationKeys } from "./dedupe";
@@ -592,7 +593,7 @@ export class Workflow {
   private async foremanTurn(wi: Item): Promise<StepResult> {
     const st = (wi.foreman ??= { turns: 0, idleTurns: 0, failedTurns: 0 });
     if (wi.blockedReason === "waiting for CI") {
-      const checks = wi.branch ? await this.k.forge.checks(this.repoOf(wi), wi.branch) : { status: "success" as const, runs: [] };
+      const checks = wi.branch ? await this.forgeOf(this.repoOf(wi)).checks(this.repoOf(wi), wi.branch) : { status: "success" as const, runs: [] };
       if (checks.status === "pending") return "wait";
       wi.blockedReason = undefined;
       this.save(wi);
@@ -1016,6 +1017,11 @@ export class Workflow {
     this.say(wi, "foreman", "foreman", pick ? `Working in ${wi.repo}.` : `Could not tell which repository this belongs to; working in ${wi.repo}.`);
   }
 
+  /** The forge a repository lives on (GitLab, Azure DevOps …), else the default forge. */
+  private forgeOf(repo: RepoRef) {
+    return this.k.integrations.forgeFor(repo);
+  }
+
   /** The repository a work item works in: the one triage picked, else the factory's first. */
   private repoOf(wi: Item) {
     const repos = this.resolved(wi).factory.repositories;
@@ -1153,11 +1159,11 @@ export class Workflow {
     const branch = this.branch(wi);
     if (!this.hasBranch(wi)) return undefined;
     if (wi.pr) {
-      const pr = await this.k.forge.updatePullRequest(repo, wi.pr.number, { ...(title ? { title } : {}), body, draft });
+      const pr = await this.forgeOf(repo).updatePullRequest(repo, wi.pr.number, { ...(title ? { title } : {}), body, draft });
       return pr;
     }
     try {
-      const pr = await this.k.forge.openPullRequest({ repo, head: branch, title: title ?? wi.title, body, labels: [`factory:${alias}`], draft });
+      const pr = await this.forgeOf(repo).openPullRequest({ repo, head: branch, title: title ?? wi.title, body, labels: [`factory:${alias}`], draft });
       const d = wi.pendingDiff;
       wi.pr = { repo: pr.repo, number: pr.number, url: pr.url, openedAt: this.k.clock.now().toISOString(), ...(d ? { additions: d.additions, deletions: d.deletions, changedFiles: d.files, commits: 1 } : {}) };
       delete wi.pendingDiff;
@@ -1217,7 +1223,7 @@ export class Workflow {
       fresh.evidence = wi.evidence;
       Object.assign(wi, fresh);
       // What verification recorded goes into the pull request description.
-      if (wi.pr) await this.k.forge.updatePullRequest(repo, wi.pr.number, { body: this.prBody(wi) }).catch(() => undefined);
+      if (wi.pr) await this.forgeOf(repo).updatePullRequest(repo, wi.pr.number, { body: this.prBody(wi) }).catch(() => undefined);
       if (requires.includes("tests_pass") && run.result?.testsPassed !== true) problems.push("tests did not pass");
     }
     if (requires.includes("criteria_videos") && wi.spec?.criteria.length) {
@@ -1226,7 +1232,7 @@ export class Workflow {
       if (!covered.ok) problems.push(`no passing video for ${covered.missing.join(", ")}`);
     }
     if (requires.includes("ci_green") && wi.branch) {
-      const checks = await this.k.forge.checks(repo, wi.branch);
+      const checks = await this.forgeOf(repo).checks(repo, wi.branch);
       if (checks.status === "pending") {
         wi.blockedReason = "waiting for CI";
         this.save(wi);
@@ -1250,7 +1256,7 @@ export class Workflow {
     wi.previewDeployedAt = this.k.clock.now().toISOString();
     const card = previewCard({ ...(wi.evidence ?? { workItemId: wi.id, criteria: {}, artifacts: [] }), previewUrl: deployed.url, prUrl: wi.pr.url }, wi.title);
     const [owner, name] = wi.pr.repo.split("/");
-    await this.k.forge.comment({ owner: owner!, name: name! }, wi.pr.number, card);
+    await this.forgeOf({ owner: owner!, name: name! }).comment({ owner: owner!, name: name! }, wi.pr.number, card);
     this.save(wi);
     if (!stage.gate) return this.nextStage(wi);
     this.move(wi, "awaiting_preview", "preview deployed");
@@ -1286,12 +1292,12 @@ export class Workflow {
       if (!stage.advisory) return this.loopBack(wi, stage, `${res.findings!.length} review finding(s)`);
       if (wi.pr) {
         const [owner, name] = wi.pr.repo.split("/");
-        await this.k.forge.comment({ owner: owner!, name: name! }, wi.pr.number, ["Advisory review findings:", ...res.findings!.map((f) => `- ${f}`)].join("\n"));
+        await this.forgeOf({ owner: owner!, name: name! }).comment({ owner: owner!, name: name! }, wi.pr.number, ["Advisory review findings:", ...res.findings!.map((f) => `- ${f}`)].join("\n"));
       }
     }
     if (verdict === "needs_human" && wi.pr) {
       const [owner, name] = wi.pr.repo.split("/");
-      await this.k.forge.comment({ owner: owner!, name: name! }, wi.pr.number, ["Findings that need a person's judgment:", ...(res.findings ?? []).map((f) => `- ${f}`)].join("\n"));
+      await this.forgeOf({ owner: owner!, name: name! }).comment({ owner: owner!, name: name! }, wi.pr.number, ["Findings that need a person's judgment:", ...(res.findings ?? []).map((f) => `- ${f}`)].join("\n"));
     }
     return this.nextStage(wi);
   }
@@ -1299,9 +1305,11 @@ export class Workflow {
   /** What review-risk looks at: the pull request's changed files and line counts. */
   private async diffSummary(wi: Item): Promise<{ title: string; files: string[]; additions: number; deletions: number }> {
     const base = { title: wi.title, files: [] as string[], additions: wi.pr?.additions ?? 0, deletions: wi.pr?.deletions ?? 0 };
-    if (!wi.pr || !this.k.forge.pullRequestFiles) return base;
+    if (!wi.pr) return base;
     const [owner, name] = wi.pr.repo.split("/");
-    const files = await this.k.forge.pullRequestFiles({ owner: owner!, name: name! }, wi.pr.number).catch(() => undefined);
+    const forge = this.forgeOf({ owner: owner!, name: name! });
+    if (!forge.pullRequestFiles) return base;
+    const files = await forge.pullRequestFiles({ owner: owner!, name: name! }, wi.pr.number).catch(() => undefined);
     if (!files) return base;
     return { title: wi.title, files: files.map((f) => f.path), additions: files.reduce((n, f) => n + f.additions, 0), deletions: files.reduce((n, f) => n + f.deletions, 0) };
   }
@@ -1311,7 +1319,7 @@ export class Workflow {
     if (wi.state === "handed_off") return "wait";
     if (!wi.pr) return this.finishWithoutChanges(wi, this.lastSummary(wi));
     const repo = this.repoOf(wi);
-    await this.k.forge.addLabels(repo, wi.pr.number, [`factory:${this.resolved(wi).factory.alias ?? wi.factory}`]);
+    await this.forgeOf(repo).addLabels(repo, wi.pr.number, [`factory:${this.resolved(wi).factory.alias ?? wi.factory}`]);
     this.move(wi, "handed_off", "pull request ready for a human merge");
     const skip = wi.review?.needsHuman === false;
     const msg = [skip ? `Ready to merge, no code review needed: ${wi.pr.url}` : `Ready for review: ${wi.pr.url}`, wi.previewUrl ? `Preview: ${wi.previewUrl}` : "", wi.review?.verdict === "needs_human" ? "Some review findings need your judgment; they are on the PR." : ""].filter(Boolean).join("\n");

@@ -234,6 +234,11 @@ export class RunService {
   private readonly retryWaits = new Map<string, () => void>();
   /** Continuations being started, per run they continue: follow-ups meanwhile steer them instead of starting more. */
   private readonly continuing = new Map<string, Promise<Run>>();
+  /**
+   * Runs whose agent is done for good while they wrap up (giving a workspace back, saving, reporting): still live,
+   * but nothing reads steering any more, so a follow-up continues them instead.
+   */
+  private readonly ending = new Set<string>();
   /** Secret values each live run was given; redacted from its events and summary. */
   private readonly redactions = new Map<string, string[]>();
   /** Runs holding a ChatGPT login: saved back (Codex may have refreshed it) and released when the run ends. */
@@ -708,6 +713,8 @@ export class RunService {
       run.summary = error.message;
       this.record(run, "error", `${error.code}: ${error.message}`, { code: error.code, retryable: error.retryable });
     } finally {
+      // A run that tries again keeps taking steering into its next attempt; any other run is past its agent.
+      if (!this.retrying(run, input)) this.ending.add(run.id);
       this.slots.release(run.id);
       await this.releaseChatgptLogin(run.id);
       const pooled = this.pooled.get(run.id);
@@ -751,6 +758,7 @@ export class RunService {
   /** The run is over for good: it leaves the live set, and its end is recorded, published and reported. */
   private async finish(run: Run) {
     this.live.delete(run.id);
+    this.ending.delete(run.id);
     this.k.stopping.delete(run.id);
     run.finishedAt ??= this.k.clock.now().toISOString();
     this.save(run);
@@ -1464,7 +1472,7 @@ export class RunService {
     }
     const going = this.liveContinuation(runId);
     if (going) return this.followup(going, input);
-    if (this.isActive(runId) || this.live.has(runId)) {
+    if (this.isActive(runId) || (this.live.has(runId) && !this.ending.has(runId))) {
       const sandbox = this.sandboxes.get(runId);
       const cwd = run.startState.repos[0]?.name;
       for (const a of input.attachments ?? []) {

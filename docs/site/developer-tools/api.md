@@ -457,7 +457,7 @@ Kiln's REST API lives under `/api/v1`. Send `Authorization: Bearer <token>` (a s
 | POST | `/api/v1/studio/apps/{id}/ship` | `send` | Open or update the App's pull request; as its author, mark it ready for review; or cancel it |
 | POST | `/api/v1/studio/apps/{id}/pause` | `send` | Snapshot an App's workspace and free its sandbox; the next use resumes it |
 | POST | `/api/v1/studio/apps/{id}/retry` | `send` | Set a failed App up again on a fresh sandbox; it is creating until setup succeeds or fails |
-| DELETE | `/api/v1/studio/apps/{id}` | `send` | Delete a failed App: its sandbox, chats, turns and versions |
+| DELETE | `/api/v1/studio/apps/{id}` | `send` | Delete an App the agent isn't working in: its sandbox, chats, turns, versions and Context (its repository stays) |
 | POST | `/api/v1/studio/apps/{id}/chats` | `send` | Start a chat (its own worktree and preview), optionally with a first message |
 | GET | `/api/v1/studio/chats/{id}` | `read` | A chat with its turns (oldest first) |
 | DELETE | `/api/v1/studio/chats/{id}` | `send` | Delete a chat that isn't working: its worktree, branch, preview and turns |
@@ -475,6 +475,27 @@ Kiln's REST API lives under `/api/v1`. Send `Authorization: Bearer <token>` (a s
 | GET | `/api/v1/studio/status` | `read` | What is working and what needs you, across your team's Apps |
 | GET | `/api/v1/studio/events` | `read` | Server-sent events for your team's Apps: Studio events and merge gate reviews |
 | POST | `/api/v1/studio/tools/{name}` | `send` | Run a Studio tool by name (status, open_app, new_chat, send, apply, restore, bookmark, look, restart_preview, ship, set_ship_mode, focus, show); status, look, focus and show need read, the rest send |
+| GET | `/api/v1/studio/apps/{id}/context` | `read` | An App's Context: its version, the caller's place in it, members, proposals, changes, what the agent is doing and the thread's turns |
+| GET | `/api/v1/studio/apps/{id}/context/sync` | `read` | The Context document as server-sent events: its state, then each Yjs update and presence change, and `changed` when the rest moved |
+| POST | `/api/v1/studio/apps/{id}/context/sync` | `send` | Send a page's Yjs update (editors only) or presence to the Context document |
+| POST | `/api/v1/studio/apps/{id}/context/prompt` | `send` | Ask the agent for something on the Context's thread; a viewer's request yields proposals |
+| POST | `/api/v1/studio/apps/{id}/context/draft` | `send` | Start the agent drafting an empty Context from the App's code and earlier conversations; once per App, editors only |
+| POST | `/api/v1/studio/apps/{id}/context/build` | `send` | Build or update the prototype from the Context as it is now |
+| POST | `/api/v1/studio/apps/{id}/context/stop` | `send` | Stop the agent's turn on the Context's thread |
+| POST | `/api/v1/studio/apps/{id}/context/questions/{question}/answer` | `send` | Answer a question the agent asked; a viewer's answer is a proposal |
+| POST | `/api/v1/studio/apps/{id}/context/questions/{question}/reopen` | `send` | Open an answered question again |
+| POST | `/api/v1/studio/apps/{id}/context/questions/continue` | `send` | Go on with what is answered; the agent assumes the rest |
+| POST | `/api/v1/studio/apps/{id}/context/proposals` | `send` | Propose a change to the Context |
+| POST | `/api/v1/studio/apps/{id}/context/proposals/{proposal}/decide` | `send` | Accept or reject a proposal (editors) |
+| POST | `/api/v1/studio/apps/{id}/context/members` | `send` | Add a member, or change what a member may do (the owner) |
+| DELETE | `/api/v1/studio/apps/{id}/context/members/{user}` | `send` | Remove a member (the owner) |
+| POST | `/api/v1/studio/apps/{id}/context/threads` | `send` | Comment on a fragment: start a thread, or reply in one |
+| POST | `/api/v1/studio/apps/{id}/context/threads/{thread}/resolve` | `send` | Resolve a thread, or open it again |
+| GET | `/api/v1/studio/apps/{id}/context/brief` | `read` | The Brief: five lines written from the Context at its current version |
+| POST | `/api/v1/studio/apps/{id}/context/seen` | `send` | Record that the caller has seen the Context at its current version |
+| GET | `/api/v1/studio/apps/{id}/context/preview` | `read` | The prototype's preview |
+| GET | `/api/v1/studio/apps/{id}/context/export` | `read` | The Context as it ships in the repository: Markdown (docs/context.md) and its fragments and questions (docs/context.json, null while it has no fragment) |
+| POST | `/api/v1/studio/context/tools/{name}` | `send` | Run one of the agent's Context tools (context_read, context_write, context_remove, ask, link_preview, mark_built). With a run's token the App is the run's and writes follow the permission of the person who prompted its turn |
 | GET | `/api/v1/studio/apps/{id}/definition` | — | An App's own Studio definition layer: tree, sha and history |
 | PUT | `/api/v1/studio/apps/{id}/definition` | — | Replace an App's own definition layer (kiln/v1 App tree) |
 | PATCH | `/api/v1/studio/apps/{id}/definition` | — | Change an App's own definition layer from settings |
@@ -507,6 +528,16 @@ Kiln's REST API lives under `/api/v1`. Send `Authorization: Bearer <token>` (a s
 | GET | `/api/v1/voice/sessions/{id}/events` | `read` | Server-sent events of a voice session: client actions, transcript lines, badges and state |
 | PATCH | `/api/v1/voice/sessions/{id}` | `send` | Tell a voice session where the person is now, turn quiet mode on or off, or wake it to listen again |
 | DELETE | `/api/v1/voice/sessions/{id}` | `send` | End a voice session |
+
+## Stacks
+
+| Method | Path | Scope | What it does |
+| --- | --- | --- | --- |
+| POST | `/api/v1/factories/{id}/stacks` | `send` | Boot the factory's stack (stack.yaml) in one sandbox: one preview URL per service, every frontend on this stack's API (ADR-020) |
+| GET | `/api/v1/factories/{id}/stacks` | `read` | The factory's stack previews, newest first |
+| GET | `/api/v1/stacks/{id}` | `read` | One stack preview: its services, their URLs and health |
+| GET | `/api/v1/stacks/{id}/services/{service}/logs` | `read` | A stack service's last output lines |
+| DELETE | `/api/v1/stacks/{id}` | `send` | Stop a stack preview and remove its sandbox |
 
 ## Errors
 

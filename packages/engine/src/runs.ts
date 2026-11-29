@@ -234,6 +234,11 @@ export class RunService {
   private readonly retryWaits = new Map<string, () => void>();
   /** Continuations being started, per run they continue: follow-ups meanwhile steer them instead of starting more. */
   private readonly continuing = new Map<string, Promise<Run>>();
+  /**
+   * Runs whose agent is done for good while they wrap up (giving a workspace back, saving, reporting): still live,
+   * but nothing reads steering any more, so a follow-up continues them instead.
+   */
+  private readonly ending = new Set<string>();
   /** Secret values each live run was given; redacted from its events and summary. */
   private readonly redactions = new Map<string, string[]>();
   /** Runs holding a ChatGPT login: saved back (Codex may have refreshed it) and released when the run ends. */
@@ -554,11 +559,16 @@ export class RunService {
     const required = [...agent.requiredRepos.map((r) => `${r.owner}/${r.name}`), ...(input.overrides?.requiredRepos ?? [])].map((r) => r.toLowerCase());
     // A work item that triage gave a repository works in that one (plus any required ones); it comes first, so it is the working directory.
     const picked = input.workItem?.repo?.toLowerCase();
+    // A change set (ADR-020) clones every repository in it, changed ones first; the workspace root is the working directory.
+    const set = (input.workItem?.repos ?? []).map((r) => r.repo.toLowerCase());
+    const inSet = (r: RepoRef) => set.indexOf(repoKey(r).toLowerCase());
     const factoryRepos =
       input.repos ??
-      resolved.repositories
-        .filter((r) => required.includes(repoKey(r).toLowerCase()) || (picked ? repoKey(r).toLowerCase() === picked : !r.deferred))
-        .sort((a, b) => Number(repoKey(b).toLowerCase() === picked) - Number(repoKey(a).toLowerCase() === picked));
+      (set.length > 1
+        ? resolved.repositories.filter((r) => inSet(r) >= 0 || required.includes(repoKey(r).toLowerCase())).sort((a, b) => (inSet(a) < 0 ? 1e9 : inSet(a)) - (inSet(b) < 0 ? 1e9 : inSet(b)))
+        : resolved.repositories
+            .filter((r) => required.includes(repoKey(r).toLowerCase()) || (picked ? repoKey(r).toLowerCase() === picked : !r.deferred))
+            .sort((a, b) => Number(repoKey(b).toLowerCase() === picked) - Number(repoKey(a).toLowerCase() === picked)));
     const repos = [
       ...factoryRepos,
       ...(input.repos ? [] : (environment?.repos ?? []).filter((e) => !factoryRepos.some((r) => r.owner === e.owner && r.name === e.name))),
@@ -703,6 +713,8 @@ export class RunService {
       run.summary = error.message;
       this.record(run, "error", `${error.code}: ${error.message}`, { code: error.code, retryable: error.retryable });
     } finally {
+      // A run that tries again keeps taking steering into its next attempt; any other run is past its agent.
+      if (!this.retrying(run, input)) this.ending.add(run.id);
       this.slots.release(run.id);
       await this.releaseChatgptLogin(run.id);
       const pooled = this.pooled.get(run.id);
@@ -746,6 +758,7 @@ export class RunService {
   /** The run is over for good: it leaves the live set, and its end is recorded, published and reported. */
   private async finish(run: Run) {
     this.live.delete(run.id);
+    this.ending.delete(run.id);
     this.k.stopping.delete(run.id);
     run.finishedAt ??= this.k.clock.now().toISOString();
     this.save(run);
@@ -865,7 +878,7 @@ export class RunService {
     }
     this.sandboxes.set(run.id, sandbox);
     this.specs.set(run.id, runner);
-    const cwd = provided ? provided.cwd : repos[0]?.name;
+    const cwd = provided ? provided.cwd : (input.workItem?.repos?.length ?? 0) > 1 && repos.length > 1 && !input.repos ? "." : repos[0]?.name;
     run.startState.repos = [];
     if (provided) {
       const head = await sandbox.exec("git rev-parse HEAD", { cwd: provided.cwd, trusted: true });
@@ -1459,7 +1472,7 @@ export class RunService {
     }
     const going = this.liveContinuation(runId);
     if (going) return this.followup(going, input);
-    if (this.isActive(runId) || this.live.has(runId)) {
+    if (this.isActive(runId) || (this.live.has(runId) && !this.ending.has(runId))) {
       const sandbox = this.sandboxes.get(runId);
       const cwd = run.startState.repos[0]?.name;
       for (const a of input.attachments ?? []) {

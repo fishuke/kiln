@@ -59,6 +59,21 @@ describe("connections API", () => {
     await expect(admin.startConnection("myspace")).rejects.toMatchObject({ status: 400 });
   });
 
+  it("sends the GitHub account-link callback to its own route, not to a connection provider", async () => {
+    const { app } = setup();
+    const saved = [process.env.GITHUB_CLIENT_ID, process.env.GITHUB_CLIENT_SECRET];
+    delete process.env.GITHUB_CLIENT_ID;
+    delete process.env.GITHUB_CLIENT_SECRET;
+    try {
+      const cb = await app.request("/oauth/github-user/callback?code=c&state=s");
+      expect(cb.status).toBe(400);
+      expect(await cb.text()).toContain("GitHub account linking is not configured");
+    } finally {
+      if (saved[0] !== undefined) process.env.GITHUB_CLIENT_ID = saved[0];
+      if (saved[1] !== undefined) process.env.GITHUB_CLIENT_SECRET = saved[1];
+    }
+  });
+
   it("finishes OAuth on the callback route and handles approval links", async () => {
     const { admin, app, kiln } = setup();
     const { state } = await admin.startConnection("linear");

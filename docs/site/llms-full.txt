@@ -971,6 +971,7 @@ Generated from `packages/schema`. Unknown keys are errors. Run `kiln schema <kin
 | `repositories[].name` | string | yes |  |
 | `repositories[].deferred` | boolean |  | default `false` |
 | `repositories[].description` | string |  |  |
+| `change_sets` | boolean |  |  |
 | `integrations` | list of `github` \| `gitlab` \| `slack` \| `linear` \| `jira` \| `discord` \| `microsoft-teams` \| `teams` \| `azure_devops` \| `bitbucket` \| object |  | default `[]` |
 | `github` | object |  |  |
 | `github.factoryConfigChecks` | `main` \| `all` |  | default `"main"` |
@@ -1658,6 +1659,72 @@ How a memory gets there:
 
 ---
 
+# Stacks and change sets
+
+Source: https://github.com/fishuke/kiln/blob/main/docs/site/configuration/stacks.md
+
+A product often spans several repositories: an API, a few frontends, translations. A **stack** describes how they run together. With a stack, a work item changes a *set* of repositories: one branch, one linked pull request per repository, reviewed and merged together (ADR-020).
+
+## stack.yaml
+
+Put `stack.yaml` next to `factory.yaml`. Every repository a service names must be in `factory.yaml` too.
+
+```yaml
+name: shop
+runner: { image: kiln-runner-stack:local }
+services:
+  postgres: { kind: datastore, start: postgres-start, port: 5432, seed: ./seed.sh }
+  api:
+    repo: acme/api
+    install: pnpm install --frozen-lockfile
+    migrate: pnpm migrate
+    start: pnpm dev
+    port: 3000
+    health: /health
+    depends_on: [postgres]
+    env: { DATABASE_URL: "postgres://kiln@localhost:5432/shop" }
+  web:
+    repo: acme/web
+    surface: Customer site
+    start: pnpm dev -p 4000
+    port: 4000
+    depends_on: [api]
+    env: { NEXT_PUBLIC_API_URL: "${services.api.url}" }
+    env_public: [NEXT_PUBLIC_API_URL]
+    egress: [fonts.googleapis.com]
+merge_order: [api, web]
+```
+
+- **Services** start in `depends_on` order. Each waits for its `health` check (an HTTP path, or a command that exits 0) before what depends on it starts.
+- **`${services.<name>.url}`** is `http://localhost:<port>` for the server side. For names listed in `env_public` (read in the browser) it is that service's preview URL.
+- **Datastores** (`kind: datastore`) have no repository. The stack runner image ships Postgres (`postgres-start`) and Redis. A `seed` runs once the datastore answers; previews never read shared staging data.
+- **Libraries** (`kind: library`) are linked into other services instead of started.
+- **`egress`** lists the hosts a service may reach. Everything else is blocked.
+
+## What changes in the workflow
+
+- **Triage picks the repositories** a change needs: the triage agent's `repos`, else one yes/no decision per repository. When that is unclear, a person picks them.
+- **Runs clone every repository** of the stack, changed ones first, and work from the workspace root.
+- **Every changed repository gets one pull request.** Each lists the others under `## Change set`. CI must pass on all of them. The work item is done once every pull request is merged; a pull request closed without merging flags it for a person.
+
+A factory without `stack.yaml` behaves as before. `change_sets: true` in `factory.yaml` turns on change sets without a stack.
+
+## Stack previews
+
+```bash
+kiln stack up shop --branch kiln/featured --changed acme/api
+```
+
+This boots the whole stack in one sandbox and prints one URL per service. Changed repositories run the branch, the others their base. Every frontend talks to this stack's API. The URLs are `https://st-<id>-<service>.<preview domain>` (`KILN_STUDIO_PREVIEW_DOMAIN`).
+
+- `kiln stack ls <factory>` lists the factory's stack previews.
+- `kiln stack logs <stack> <service>` shows a service's last output lines.
+- `kiln stack down <stack>` stops one.
+
+A stack preview of a work item is removed when the work item completes or is cancelled. A full stack (an API, three Next.js dev servers, Postgres, Redis and a browser) needs 8–12 GB of memory.
+
+---
+
 # Studio App definitions
 
 Source: https://github.com/fishuke/kiln/blob/main/docs/site/configuration/studio-app-definitions.md
@@ -2232,7 +2299,7 @@ Kiln's REST API lives under `/api/v1`. Send `Authorization: Bearer <token>` (a s
 | POST | `/api/v1/studio/apps/{id}/ship` | `send` | Open or update the App's pull request; as its author, mark it ready for review; or cancel it |
 | POST | `/api/v1/studio/apps/{id}/pause` | `send` | Snapshot an App's workspace and free its sandbox; the next use resumes it |
 | POST | `/api/v1/studio/apps/{id}/retry` | `send` | Set a failed App up again on a fresh sandbox; it is creating until setup succeeds or fails |
-| DELETE | `/api/v1/studio/apps/{id}` | `send` | Delete a failed App: its sandbox, chats, turns and versions |
+| DELETE | `/api/v1/studio/apps/{id}` | `send` | Delete an App the agent isn't working in: its sandbox, chats, turns, versions and Context (its repository stays) |
 | POST | `/api/v1/studio/apps/{id}/chats` | `send` | Start a chat (its own worktree and preview), optionally with a first message |
 | GET | `/api/v1/studio/chats/{id}` | `read` | A chat with its turns (oldest first) |
 | DELETE | `/api/v1/studio/chats/{id}` | `send` | Delete a chat that isn't working: its worktree, branch, preview and turns |
@@ -2250,6 +2317,27 @@ Kiln's REST API lives under `/api/v1`. Send `Authorization: Bearer <token>` (a s
 | GET | `/api/v1/studio/status` | `read` | What is working and what needs you, across your team's Apps |
 | GET | `/api/v1/studio/events` | `read` | Server-sent events for your team's Apps: Studio events and merge gate reviews |
 | POST | `/api/v1/studio/tools/{name}` | `send` | Run a Studio tool by name (status, open_app, new_chat, send, apply, restore, bookmark, look, restart_preview, ship, set_ship_mode, focus, show); status, look, focus and show need read, the rest send |
+| GET | `/api/v1/studio/apps/{id}/context` | `read` | An App's Context: its version, the caller's place in it, members, proposals, changes, what the agent is doing and the thread's turns |
+| GET | `/api/v1/studio/apps/{id}/context/sync` | `read` | The Context document as server-sent events: its state, then each Yjs update and presence change, and `changed` when the rest moved |
+| POST | `/api/v1/studio/apps/{id}/context/sync` | `send` | Send a page's Yjs update (editors only) or presence to the Context document |
+| POST | `/api/v1/studio/apps/{id}/context/prompt` | `send` | Ask the agent for something on the Context's thread; a viewer's request yields proposals |
+| POST | `/api/v1/studio/apps/{id}/context/draft` | `send` | Start the agent drafting an empty Context from the App's code and earlier conversations; once per App, editors only |
+| POST | `/api/v1/studio/apps/{id}/context/build` | `send` | Build or update the prototype from the Context as it is now |
+| POST | `/api/v1/studio/apps/{id}/context/stop` | `send` | Stop the agent's turn on the Context's thread |
+| POST | `/api/v1/studio/apps/{id}/context/questions/{question}/answer` | `send` | Answer a question the agent asked; a viewer's answer is a proposal |
+| POST | `/api/v1/studio/apps/{id}/context/questions/{question}/reopen` | `send` | Open an answered question again |
+| POST | `/api/v1/studio/apps/{id}/context/questions/continue` | `send` | Go on with what is answered; the agent assumes the rest |
+| POST | `/api/v1/studio/apps/{id}/context/proposals` | `send` | Propose a change to the Context |
+| POST | `/api/v1/studio/apps/{id}/context/proposals/{proposal}/decide` | `send` | Accept or reject a proposal (editors) |
+| POST | `/api/v1/studio/apps/{id}/context/members` | `send` | Add a member, or change what a member may do (the owner) |
+| DELETE | `/api/v1/studio/apps/{id}/context/members/{user}` | `send` | Remove a member (the owner) |
+| POST | `/api/v1/studio/apps/{id}/context/threads` | `send` | Comment on a fragment: start a thread, or reply in one |
+| POST | `/api/v1/studio/apps/{id}/context/threads/{thread}/resolve` | `send` | Resolve a thread, or open it again |
+| GET | `/api/v1/studio/apps/{id}/context/brief` | `read` | The Brief: five lines written from the Context at its current version |
+| POST | `/api/v1/studio/apps/{id}/context/seen` | `send` | Record that the caller has seen the Context at its current version |
+| GET | `/api/v1/studio/apps/{id}/context/preview` | `read` | The prototype's preview |
+| GET | `/api/v1/studio/apps/{id}/context/export` | `read` | The Context as it ships in the repository: Markdown (docs/context.md) and its fragments and questions (docs/context.json, null while it has no fragment) |
+| POST | `/api/v1/studio/context/tools/{name}` | `send` | Run one of the agent's Context tools (context_read, context_write, context_remove, ask, link_preview, mark_built). With a run's token the App is the run's and writes follow the permission of the person who prompted its turn |
 | GET | `/api/v1/studio/apps/{id}/definition` | — | An App's own Studio definition layer: tree, sha and history |
 | PUT | `/api/v1/studio/apps/{id}/definition` | — | Replace an App's own definition layer (kiln/v1 App tree) |
 | PATCH | `/api/v1/studio/apps/{id}/definition` | — | Change an App's own definition layer from settings |
@@ -2282,6 +2370,16 @@ Kiln's REST API lives under `/api/v1`. Send `Authorization: Bearer <token>` (a s
 | GET | `/api/v1/voice/sessions/{id}/events` | `read` | Server-sent events of a voice session: client actions, transcript lines, badges and state |
 | PATCH | `/api/v1/voice/sessions/{id}` | `send` | Tell a voice session where the person is now, turn quiet mode on or off, or wake it to listen again |
 | DELETE | `/api/v1/voice/sessions/{id}` | `send` | End a voice session |
+
+## Stacks
+
+| Method | Path | Scope | What it does |
+| --- | --- | --- | --- |
+| POST | `/api/v1/factories/{id}/stacks` | `send` | Boot the factory's stack (stack.yaml) in one sandbox: one preview URL per service, every frontend on this stack's API (ADR-020) |
+| GET | `/api/v1/factories/{id}/stacks` | `read` | The factory's stack previews, newest first |
+| GET | `/api/v1/stacks/{id}` | `read` | One stack preview: its services, their URLs and health |
+| GET | `/api/v1/stacks/{id}/services/{service}/logs` | `read` | A stack service's last output lines |
+| DELETE | `/api/v1/stacks/{id}` | `send` | Stop a stack preview and remove its sandbox |
 
 ## Errors
 
@@ -2335,6 +2433,8 @@ Factory (needs KILN_URL and KILN_TOKEN)
   kiln upload <file...> [--factory <id>]                              Upload attachments; prints their keys
   kiln create-factory --name <n> --repo owner/name [--repo …] [--slack] [--tracker linear|jira] [--preset quality|efficient] [--dry-run]
   kiln files validate [path]                                          Validate a tree with the server's parser (no token needed)
+kiln stack up <factory> [--branch <b>] [--changed owner/name]       Boot the factory's stack: one preview URL per service
+kiln stack ls <factory> | logs <stack> <service> | down <stack>     Stack previews
   kiln inbox [--all]                                                  Decisions waiting on you
   kiln decide <gate> approve|reject|answer [text]                     Decide a gate
   kiln replay <run> [--with <sha>]                                    Replay a run, optionally under another definition
@@ -2395,6 +2495,12 @@ List my factories, then help me send a task to the right one and follow it throu
 | --- | --- |
 | `ask_user` | Ask the requester a question and get a gate id; read the answer with get_gate. Questions can be single or multi select with a recommended option. |
 | `complete_task` | Close a task. Safe to call more than once. A factory agent may close it only after its pull request merged; a person (decide:merge) confirms completion. Pass task_id, or run_id to find the task. |
+| `context_ask` | Studio Context: Ask the person 1 to 5 questions with typed answers (single, multi, boolean, scale, rank, text, sketch). They appear in the Context under Decisions. End your turn after calling it. |
+| `context_link_preview` | Studio Context: Record where the prototype implements a fragment. |
+| `context_mark_built` | Studio Context: Record that the prototype now reflects the Context as you last read it. |
+| `context_read` | Studio Context: Read the App's Context: the document as Markdown, each fragment with its id and type. Call it before anything else. |
+| `context_remove` | Studio Context: Remove a fragment from the Context, with what is nested under it. |
+| `context_write` | Studio Context: Write into the Context document, or replace a fragment (pass its id). `title` is the document's title. `text` is a paragraph of plain prose: use it for the story (what, why, for whom). `section` is a heading. `step` is one item of the plan, with `done`. `bullet` is a list item. The typed kinds (requirement, flow, constraint, risk, metric, decision, assumption) are one statement each. |
 | `create_factory` | Create a factory: repos, agents to enable (the foreman is always there), Slack, tracker, cost preset, self-improvement and starter automations. Use dry_run first to show the files. |
 | `create_team` | Create a team. You become its owner. Needs a user token (session or personal API key). |
 | `decide_gate` | Approve, reject or answer a gate. Needs the decide scope for the gate's kind. |
@@ -3428,6 +3534,8 @@ docker build --target studio --build-context template=templates/nextjs -t kiln-r
 ```
 
 Studio is off unless the API has `KILN_STUDIO=1`; without it, the Studio routes answer 503. Set `KILN_STUDIO_IMAGE=kiln-runner-studio:local` on the API. Without it, Studio uses `KILN_RUNNER_IMAGE` and creates the App with `create-next-app`, which downloads everything and takes minutes. `runners/studio.yaml` is the matching runner file.
+
+`KILN_STUDIO_CONTEXT=1` on the web service turns on the experimental Context page for every App: the Context document on the left, the prototype on the right, no chat rail and no mode picker ([ADR-019](../../adr/0019-studio-context.md)). The API holds each App's Context as a Yjs document and saves it in the object store, so include the object store in backups. The page syncs it through the web server (an event stream and a POST), so nothing new has to be exposed. The App's agent reads and writes the Context through the `context_*` tools of the Kiln MCP server. Every push to the App's repository carries the Context along as `docs/context.md` and `docs/context.json`, once it has a fragment; `GET /api/v1/studio/apps/{id}/context/export` returns the same. The Next.js template loads a small script in development (`public/kiln-bridge.js`) that links elements marked `data-kiln-fragment` to the Context: a fragment's target button outlines its elements in the prototype, and Inspect in the prototype pane finds a clicked element in the Context. Apps made before this, and imported Apps, don't have the script, so Inspect is not shown for them; rebuild the Studio image to give new Apps the script. Without the flag an App opens the current Studio page; a Context that was started stays stored. Not built yet: inviting members, comments, review sign-offs, and "Ask the agent" on a selection.
 
 The template is App Router, TypeScript, Tailwind CSS 4 and shadcn/ui, with `AGENTS.md` (and a `CLAUDE.md` that imports it) telling agents to keep the dev server running, use the components in `components/ui/` and keep turns small. Its Studio settings are in `templates/templates.json`:
 

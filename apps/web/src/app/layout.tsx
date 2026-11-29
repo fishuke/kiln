@@ -2,11 +2,12 @@ import type { Metadata } from "next";
 import { Geist_Mono, Inter } from "next/font/google";
 import { headers } from "next/headers";
 import { AppearanceSync } from "@/components/kiln/appearance-sync";
+import { NewVersion } from "@/components/kiln/new-version";
 import { Sidebar } from "@/components/kiln/sidebar";
 import { THEME_SCRIPT } from "@/components/kiln/theme";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { inboxCount, type GateLike } from "@/lib/inbox-model";
+import { inboxCount, resolvedIds, type GateLike } from "@/lib/inbox-model";
 import { api, safe } from "@/lib/kiln";
 import { isAuthPage } from "@/lib/session";
 import { usageLabel } from "@/lib/usage";
@@ -23,12 +24,13 @@ export const metadata: Metadata = {
 export const dynamic = "force-dynamic";
 
 async function shell() {
-  const [factories, inbox, items, me, usage] = await Promise.all([
+  const [factories, inbox, items, me, usage, taskStates] = await Promise.all([
     safe(() => api.factories(), []),
     safe(() => api.inbox({ all: true }), []),
     safe(() => api.workItems(), []),
     safe(() => api.me(), undefined),
     safe(() => api.usage(), undefined),
+    safe(async () => (await api.inboxItems({ scope: "team", kind: ["blocked", "failed"], includeResolved: true, limit: 100 })).items, []),
   ]);
   const user = me
     ? {
@@ -41,7 +43,7 @@ async function shell() {
     : undefined;
   const team = me?.currentTeam ? { id: me.currentTeam.id, name: me.currentTeam.name } : undefined;
   const teams = (me?.teams ?? []).map((t) => ({ id: t.id, name: t.name }));
-  return { factories, inboxCount: inboxCount(inbox as GateLike[], items), user, team, teams, usage: usage ? usageLabel(usage.limit) : undefined, appearance: me?.user?.appearance };
+  return { factories, inboxCount: inboxCount(inbox as GateLike[], items, resolvedIds(taskStates)), user, team, teams, usage: usage ? usageLabel(usage.limit) : undefined, appearance: me?.user?.appearance };
 }
 
 export default async function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
@@ -65,6 +67,7 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
             <main>{children}</main>
           )}
           <Toaster position="bottom-right" />
+          <NewVersion />
         </TooltipProvider>
       </body>
     </html>

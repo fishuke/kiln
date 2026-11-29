@@ -86,6 +86,10 @@ const emulators: Record<string, Emulator> = {
     io.end(0);
   },
   codex: async (args, io) => {
+    // Like Codex 0.163: with a prompt argument and piped stdin, it reads stdin to EOF (as a <stdin> block) before working.
+    for await (const _ of io.stdin) {
+      // wait for EOF
+    }
     if (io.fail) {
       io.out({ type: "turn.failed", error: { message: "boom" } });
       return io.end(1);
@@ -235,6 +239,27 @@ describe.each(adapters)("harness contract: %s", (_name, adapter, skillPath) => {
     const session = await adapter.start({ ...base, sandbox });
     await collect(session.events);
     expect((await session.result).outcome).toBe("failed");
+  });
+});
+
+describe.each([
+  ["codex", new CodexAdapter()],
+  ["opencode", new OpenCodeAdapter()],
+] as const)("%s takes its prompt as an argument", (_name, adapter) => {
+  it("closes stdin of every process it starts, so the CLI never waits for piped input", async () => {
+    const { sandbox } = scriptedSandbox();
+    const spawn = sandbox.spawn.bind(sandbox);
+    const closed: boolean[] = [];
+    sandbox.spawn = (cmd, args, opts): Proc => {
+      const proc = spawn(cmd, args, opts);
+      const i = closed.push(false) - 1;
+      return { ...proc, closeStdin: () => ((closed[i] = true), proc.closeStdin()) };
+    };
+    const session = await adapter.start({ ...base, sandbox });
+    await session.steer("use the blue variant");
+    await collect(session.events);
+    expect((await session.result).outcome).toBe("succeeded");
+    expect(closed).toEqual([true, true]);
   });
 });
 

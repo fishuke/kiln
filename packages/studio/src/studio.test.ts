@@ -167,6 +167,31 @@ describe("apps", () => {
     expect(studio.getChat(chats[0]!.id)!.turns.map((t) => [t.prompt, t.by, t.via])).toEqual([["write home.md", "me@x.test", "web"]]);
   });
 
+  it("hands the first prompt to the firstPrompt hook instead of a chat when one is set", async () => {
+    const handed: [string, string, string][] = [];
+    const during: (string | undefined)[] = [];
+    const { studio } = make({
+      firstPrompt: async (app, p) => {
+        handed.push([app.id, app.createdBy, p.text]);
+        // A page that looks while the agent is being started still sees the prompt, never an empty App.
+        during.push(studio.getApp(app.id)!.app.firstPrompt?.text);
+      },
+    });
+    const p = await studio.createApp({
+      team: teams.get(studio)!,
+      by: "me@x.test",
+      name: "Daily Done",
+      source: { kind: "template", template: "test" },
+      firstPrompt: { text: "make a todo app", via: "web" },
+    });
+    await studio.ready(p.id);
+    const { app: ready, chats } = studio.getApp(p.id)!;
+    expect(ready.firstPrompt).toBeUndefined();
+    expect(chats).toEqual([]);
+    expect(handed).toEqual([[p.id, "me@x.test", "make a todo app"]]);
+    expect(during).toEqual(["make a todo app"]);
+  });
+
   it("keeps the first prompt of an App whose setup failed and starts it when the App is retried", async () => {
     const marker = join(mkdtempSync(join(tmpdir(), "kiln-marker-")), "ok");
     const { studio } = make({ templates: { test: { ...TEST, scaffold: [`test -e ${marker}`, ...TEST.scaffold] } } });
@@ -284,6 +309,26 @@ describe("apps", () => {
     await sent;
     await studio.idle(chat.id);
     expect(await studio.diff({ chatId: chat.id })).toContain("+hi");
+  });
+
+  it("continues a run that was still winding down instead of steering a message nobody reads", async () => {
+    const { studio, bus } = make();
+    const p = await app(studio, "safe");
+    const { chat } = await studio.newChat(p.id, { by: "me", via: "web" });
+    await say(studio, chat.id, "write one.md first");
+    const runs = (studio as unknown as { opts: { runs: { followup: (id: string, i: { message: string; by: string }) => Promise<{ delivered: string; runId: string }> } } }).opts.runs;
+    const real = runs.followup.bind(runs);
+    const calls: string[] = [];
+    runs.followup = async (id, i) => {
+      calls.push(id);
+      if (calls.length > 1) return real(id, i);
+      // The run is still saving its last turn: the engine steers the message into it, and it ends right after.
+      setTimeout(() => bus.publish("run.finished", { runId: id, outcome: "succeeded", costUsd: 0 }), 30);
+      return { delivered: "steered", runId: id };
+    };
+    const second = await say(studio, chat.id, "write two.md second");
+    expect(calls).toHaveLength(2);
+    expect(second).toMatchObject({ prompt: "write two.md second", status: "succeeded" });
   });
 
   it("takes a model with a chat's first message, and keeps it afterwards", async () => {
@@ -1016,9 +1061,16 @@ describe("a failed App", () => {
     await expect(studio.deleteApp(p.id)).rejects.toThrow(`unknown app ${p.id}`);
   });
 
-  it("can't be deleted unless it failed", async () => {
-    const { studio } = make();
+  it("deletes a ready App with its chats, but not while the agent is working in it", async () => {
+    const slow: FakeScript = async ({ nextSteer }) => void (await nextSteer(300));
+    const { studio } = make({}, slow);
     const p = await app(studio);
-    await expect(studio.deleteApp(p.id)).rejects.toThrow("only a failed app can be deleted; this one is ready");
+    const { chat } = await studio.newChat(p.id, { by: "me", via: "web" });
+    await studio.send(chat.id, { by: "me", via: "web", text: "take your time" });
+    await expect(studio.deleteApp(p.id)).rejects.toThrow("the agent is working in this App; stop it first");
+    await studio.idle(chat.id);
+    await studio.deleteApp(p.id);
+    expect(studio.getApp(p.id)).toBeUndefined();
+    expect(studio.getChat(chat.id)).toBeUndefined();
   });
 });

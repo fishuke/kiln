@@ -123,6 +123,11 @@ export type StudioOptions = {
   fetch?: typeof fetch;
   /** Spans for Studio's slow steps; records nothing by default. */
   tracer?: StudioTracer;
+  /**
+   * Where the prompt an App was created with goes once the App is ready. By default it starts the
+   * App's first chat; the Context page sends it to the Context agent instead (docs/specs/studio-context.md).
+   */
+  firstPrompt?: (app: App, prompt: { text: string; via: Via }) => Promise<unknown>;
 };
 
 /**
@@ -248,6 +253,8 @@ export class Studio {
   private readonly turnWaiters = new Map<string, { resolve: (turn: Turn) => void; reject: (err: Error) => void }>();
   private readonly provisioning = new Map<string, Promise<void>>();
   private readonly locks = new Map<string, Promise<unknown>>();
+  /** Per chat: a resolve turn waiting for the last turn's run to end before it starts. */
+  private readonly resolving = new Map<string, Promise<void>>();
   private readonly templates: Record<string, Template>;
 
   constructor(private readonly opts: StudioOptions) {
@@ -405,10 +412,16 @@ export class Studio {
     });
   }
 
-  /** Deletes a failed App: destroys its sandbox (if this process holds one) and removes its chats, turns, versions and record. */
+  /**
+   * Deletes an App that isn't at work: destroys its sandbox (if this process holds one) and removes its
+   * chats, turns, versions and record. Its repository, if it has one, stays: that is the person's code.
+   */
   async deleteApp(appId: string): Promise<void> {
     await this.locked(appId, async () => {
-      this.failedApp(appId, "deleted");
+      const p = this.app(appId);
+      if (p.status === "creating") throw new StudioError("busy", "the App is still being set up; delete it once that is done");
+      const busy = this.getApp(appId)!.chats.some((c) => this.running.has(c.id) || this.settling.has(c.id) || this.resolving.has(c.id));
+      if (busy) throw new StudioError("busy", "the agent is working in this App; stop it first");
       await this.discardWorkspace(appId);
       const { chats, versions } = this.getApp(appId)!;
       for (const c of chats) {
@@ -449,11 +462,18 @@ export class Studio {
   private async startFirstChat(appId: string) {
     const p = this.getApp(appId)?.app;
     if (p?.status !== "ready" || !p.firstPrompt) return;
-    const { firstPrompt, ...rest } = p;
-    this.touch<App>(C.apps, rest);
+    const { firstPrompt } = p;
+    // The prompt stays on the App until the agent has it, so a page never sees neither (an empty App).
     await this.trace("studio.first_chat", { "kiln.studio.app.id": appId }, () =>
-      this.newChat(appId, { by: p.createdBy, via: firstPrompt.via, prompt: firstPrompt.text }),
-    ).catch(() => {
+      this.opts.firstPrompt ? this.opts.firstPrompt(p, firstPrompt) : this.newChat(appId, { by: p.createdBy, via: firstPrompt.via, prompt: firstPrompt.text }),
+    )
+      .finally(() => {
+        const now = this.getApp(appId)?.app;
+        if (!now?.firstPrompt) return;
+        const { firstPrompt: _sent, ...rest } = now;
+        this.touch<App>(C.apps, rest);
+      })
+      .catch(() => {
       // Already recorded on the studio.first_chat span.
     });
   }
@@ -723,7 +743,7 @@ export class Studio {
    * A message to a chat: steers its live run, or starts its next turn (a new run, or a follow-up that
    * continues the chat's finished run). Resolves once the run exists.
    */
-  async send(chatId: string, input: { by: string; via: Via; text: string; mode?: ChatMode; model?: string }, resolve = false): Promise<{ turn: Turn; steered: boolean }> {
+  async send(chatId: string, input: { by: string; via: Via; text: string; mode?: ChatMode; model?: string; note?: string }, resolve = false): Promise<{ turn: Turn; steered: boolean }> {
     // The last turn is still being saved in the worktree: the next one starts after it. A resolve turn is
     // started by that saving itself, once the worktree is free.
     if (!resolve) await this.settling.get(chatId);
@@ -744,10 +764,11 @@ export class Studio {
     const mode = input.mode ?? chat.mode;
     const turn = this.newTurn(p, chat, { prompt: input.text, mode, via: input.via, by: input.by, resolve });
     this.touch(C.chats, { ...chat, mode, status: "working", question: undefined });
-    const message = MODE_NOTES[mode] ? `${MODE_NOTES[mode]}\n\n${input.text}` : input.text;
+    // `note` leads the message like the mode note does, and is not part of the turn's prompt (the Context's instructions).
+    const message = [MODE_NOTES[mode], input.note, input.text].filter(Boolean).join("\n\n");
     try {
       const { runId } = chat.runId
-        ? await this.opts.runs.followup(chat.runId, { message, by: input.by })
+        ? await this.continueRun(chat.runId, { message, by: input.by })
         : await this.opts.runs.start({
           appId: p.id,
           chatId,
@@ -767,6 +788,27 @@ export class Studio {
       throw err;
     }
     return { turn: this.opts.store.get<Turn>(C.turns, turn.id)!, steered: false };
+  }
+
+  /**
+   * A new turn on a chat's run. After its last turn the run can still be winding down (saving its
+   * work) for a while; a message then reaches it as a steer that nothing reads, and the turn would
+   * never start. So a new turn that lands as a steer waits for the run to end and continues it.
+   */
+  private async continueRun(runId: string, input: { message: string; by: string }, waitMs = 5 * 60_000): Promise<{ runId: string }> {
+    const { done: ended, off } = this.runEnded(runId);
+    try {
+      const r = await this.opts.runs.followup(runId, input);
+      if (r.delivered !== "steered") return r;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const late = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new StudioError("unavailable", `run ${runId} is still finishing its last turn; try again in a moment`)), waitMs);
+      });
+      await Promise.race([ended, late]).finally(() => clearTimeout(timer));
+      return await this.opts.runs.followup(runId, input);
+    } finally {
+      off();
+    }
   }
 
   /** Interrupt the chat's run; it waits for a follow-up. */
@@ -810,7 +852,7 @@ export class Studio {
   /** Resolves when the chat has no running turn and its last one is applied and saved, including a resolve turn Studio started itself. */
   async idle(chatId: string): Promise<void> {
     for (;;) {
-      const waiting = this.running.get(chatId)?.done ?? this.settling.get(chatId);
+      const waiting = this.running.get(chatId)?.done ?? this.settling.get(chatId) ?? this.resolving.get(chatId);
       if (!waiting) return;
       await waiting;
     }
@@ -1108,7 +1150,33 @@ export class Studio {
       return;
     }
     const prompt = `Run \`git merge ${main}\` in this worktree: applying this chat to ${main} conflicts in ${r.conflict.join(", ")}. Resolve every conflict so both sides' changes still work, then commit the merge.`;
-    await this.send(chatId, { by: "studio", via: "api", text: prompt, mode: "build" }, true);
+    // This runs while the turn's run is still saving its work (the run waits for it), so a message now
+    // would be steered into a run that is ending and nobody would read it. The resolve turn starts
+    // once the run has ended; until then the chat counts as busy (idle waits for it).
+    const runId = turn.runId;
+    const ended = runId ? this.runEnded(runId) : { done: Promise.resolve(), off: () => undefined };
+    const start: Promise<void> = ended.done
+      .then(() => this.send(chatId, { by: "studio", via: "api", text: prompt, mode: "build" }, true))
+      .then(
+        () => undefined,
+        () => undefined, // A resolve turn that can't start fails as a turn, and the chat says so.
+      )
+      .finally(() => {
+        ended.off();
+        if (this.resolving.get(chatId) === start) this.resolving.delete(chatId);
+      });
+    this.resolving.set(chatId, start);
+  }
+
+  /** Resolves when the run ends (its run.finished event); `off` stops listening. */
+  private runEnded(runId: string): { done: Promise<void>; off: () => void } {
+    let off: () => void = () => undefined;
+    const done = new Promise<void>((resolve) => {
+      off = this.opts.bus.subscribe("run.finished", (e) => {
+        if (e.payload.runId === runId) resolve();
+      });
+    });
+    return { done, off };
   }
 
   // ---- versions ----
@@ -1181,6 +1249,11 @@ export class Studio {
   async withWorkspace<T>(appId: string, fn: (sandbox: Sandbox, app: App) => Promise<T>): Promise<T> {
     const p = this.readyApp(appId);
     return this.locked(p.id, async () => fn((await this.ensureLive(p)).sandbox, this.app(appId)));
+  }
+
+  /** Save the workspace now, so a commit made outside a turn (shipping's) is there after a restart. */
+  async saveWorkspace(appId: string): Promise<void> {
+    await this.snapshot(appId);
   }
 
   // ---- previews ----

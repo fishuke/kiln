@@ -136,15 +136,25 @@ export function gateEntry(g: GateLike): InboxEntry {
   };
 }
 
-/** Blocked and failed work only shows when nothing else on that work item needs you. */
-export function buildInbox(gates: GateLike[], stuck: StuckWorkItem[]): InboxEntry[] {
+/** The ids of the API inbox items the person resolved (GET /api/v1/inbox/items?include_resolved=true). */
+export function resolvedIds(items: { id: string; resolvedAt?: string }[]): Set<string> {
+  return new Set(items.filter((i) => i.resolvedAt).map((i) => i.id));
+}
+
+/**
+ * Blocked and failed work only shows when nothing else on that work item needs you, and not once
+ * you resolved it (`resolved` holds API inbox item ids such as `task:<id>:blocked`).
+ */
+export function buildInbox(gates: GateLike[], stuck: StuckWorkItem[], resolved: ReadonlySet<string> = new Set()): InboxEntry[] {
   const entries = gates.filter((g) => !g.resolved).map(gateEntry);
   const withGate = new Set(entries.map((e) => e.workItemId));
   for (const w of stuck) {
     if (withGate.has(w.id) || (w.state !== "blocked" && w.state !== "failed")) continue;
     const kind = w.state === "failed" ? "failed" : "blocked";
+    const id = `task:${w.id}:${kind}`;
+    if (resolved.has(id)) continue;
     entries.push({
-      id: `task:${w.id}:${kind}`,
+      id,
       kind,
       title: w.title,
       body: w.blockedReason,
@@ -164,8 +174,8 @@ export function buildInbox(gates: GateLike[], stuck: StuckWorkItem[]): InboxEntr
 }
 
 /** The sidebar badge: the same entries the inbox page lists. */
-export function inboxCount(gates: GateLike[], stuck: StuckWorkItem[]): number {
-  return buildInbox(gates, stuck).length;
+export function inboxCount(gates: GateLike[], stuck: StuckWorkItem[], resolved: ReadonlySet<string> = new Set()): number {
+  return buildInbox(gates, stuck, resolved).length;
 }
 
 export type InboxFilters = { factory?: string[]; read?: ("read" | "unread")[]; kind?: InboxKind[]; q?: string };

@@ -296,20 +296,8 @@ export function registerWebhookRoutes({ app, kiln }: RouteContext) {
   });
 
   // ---- OAuth callbacks and approval links (browser redirects) ----
-  app.get("/oauth/:provider/callback", async (c) => {
-    const provider = c.req.param("provider");
-    const back = (q: string) => c.redirect(kiln.link(`/integrations?${q}`));
-    const error = c.req.query("error");
-    if (error) return back(`provider=${encodeURIComponent(provider)}&error=${encodeURIComponent(error)}`);
-    try {
-      const params = Object.fromEntries(["installation_id", "setup_action", "guild_id", "permissions"].flatMap((k) => (c.req.query(k) ? [[k, c.req.query(k)!]] : [])));
-      await kiln.connections.complete(provider, { code: c.req.query("code"), state: c.req.query("state"), params, by: "oauth", ...urls(kiln, c, provider) });
-      return back(`provider=${encodeURIComponent(provider)}&connected=1`);
-    } catch (err) {
-      return back(`provider=${encodeURIComponent(provider)}&error=${encodeURIComponent(err instanceof Error ? err.message : String(err))}`);
-    }
-  });
-  // A person links their GitHub account (so @kiln-factory mentions map to them).
+  // A person links their GitHub account (so @kiln-factory mentions map to them, and reviews and merges
+  // run as them). Registered before /oauth/:provider/callback, which would otherwise take this path.
   app.get("/oauth/github-user/callback", async (c) => {
     const clientId = serverSecret(kiln, "GITHUB_CLIENT_ID");
     const clientSecret = serverSecret(kiln, "GITHUB_CLIENT_SECRET");
@@ -321,6 +309,19 @@ export function registerWebhookRoutes({ app, kiln }: RouteContext) {
       return c.redirect(kiln.link(`/integrations?linked=github`));
     } catch (err) {
       return c.redirect(kiln.link(`/integrations?error=${encodeURIComponent(err instanceof Error ? err.message : String(err))}`));
+    }
+  });
+  app.get("/oauth/:provider/callback", async (c) => {
+    const provider = c.req.param("provider");
+    const back = (q: string) => c.redirect(kiln.link(`/integrations?${q}`));
+    const error = c.req.query("error");
+    if (error) return back(`provider=${encodeURIComponent(provider)}&error=${encodeURIComponent(error)}`);
+    try {
+      const params = Object.fromEntries(["installation_id", "setup_action", "guild_id", "permissions"].flatMap((k) => (c.req.query(k) ? [[k, c.req.query(k)!]] : [])));
+      await kiln.connections.complete(provider, { code: c.req.query("code"), state: c.req.query("state"), params, by: "oauth", ...urls(kiln, c, provider) });
+      return back(`provider=${encodeURIComponent(provider)}&connected=1`);
+    } catch (err) {
+      return back(`provider=${encodeURIComponent(provider)}&error=${encodeURIComponent(err instanceof Error ? err.message : String(err))}`);
     }
   });
   app.get("/connect/approve/:token", (c) => {

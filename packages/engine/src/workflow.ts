@@ -1213,12 +1213,20 @@ export class Workflow {
     return undefined;
   }
 
+  /** `Closes #7` when the work started from a GitHub issue, so merging the pull request (in `prRepo`) closes the issue. */
+  private closingLine(wi: Item, prRepo: string): string {
+    const { provider, repo, number, url } = wi.source;
+    const target = this.repoByKey(wi, prRepo) ?? this.repoOf(wi);
+    if (provider !== "github" || (target.forge ?? "github") !== "github" || !repo || !number || !/\/issues\/\d+$/.test(url ?? "")) return "";
+    return `Closes ${repo.toLowerCase() === `${target.owner}/${target.name}`.toLowerCase() ? "" : repo}#${number}`;
+  }
+
   /**
    * The pull request description: the implement agent's Why / What / Verification when it wrote
    * one, otherwise the request and its criteria; then the evidence and the tracking reference.
    */
   private prBody(wi: Item, repo = wi.pr?.repo ?? `${this.repoOf(wi).owner}/${this.repoOf(wi).name}`): string {
-    const tracking = [`Work item: ${this.k.link(`/runs/${wi.id}`)}`, wi.source.url ? `Source: ${wi.source.url}` : "", wi.trackerKey ? `Tracker: ${wi.trackerKey}` : ""].filter(Boolean);
+    const tracking = [this.closingLine(wi, repo), `Work item: ${this.k.link(`/runs/${wi.id}`)}`, wi.source.url ? `Source: ${wi.source.url}` : "", wi.trackerKey ? `Tracker: ${wi.trackerKey}` : ""].filter(Boolean);
     const written = this.agentPullRequest(wi)?.body;
     const body = written
       ? [written, ...this.evidenceLines(wi), "", "---", ...tracking].join("\n")

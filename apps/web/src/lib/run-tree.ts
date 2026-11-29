@@ -302,6 +302,8 @@ export type SortKey = "updated" | "created" | "title" | "agent";
 export type RunFilters = {
   mine?: boolean;
   me?: string;
+  /** Other names that are also me for "My runs": my linked accounts' handles, such as a GitHub login. */
+  meAlso?: string[];
   status?: RunStatus[];
   agent?: string[];
   factory?: string[];
@@ -330,7 +332,7 @@ export function filterRows(rows: RunRow[], f: RunFilters): RunRow[] {
   const q = f.q?.trim().toLowerCase();
   const out: RunRow[] = [];
   for (const row of rows) {
-    if (f.mine && f.me && row.creator !== f.me) continue;
+    if (f.mine && f.me && row.creator !== f.me && !f.meAlso?.some((m) => m.toLowerCase() === row.creator.toLowerCase())) continue;
     if (f.creator?.length && !f.creator.includes(row.creator)) continue;
     if (f.factory?.length && !f.factory.includes(row.factory)) continue;
     const day = row.createdAt.slice(0, 10);

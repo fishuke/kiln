@@ -90,6 +90,13 @@ describe("filterRows", () => {
     expect(filterRows(rows, { mine: true, me: "me@kiln.local" }).map((r) => r.id)).toEqual(["wi_a"]);
   });
 
+  it("counts work started from my linked accounts as mine", () => {
+    const fromGitHub = buildRunRows([wi("wi_c", { title: "Gamma", state: "building", requester: "MPVVliet" })], []);
+    const all = [...rows, ...fromGitHub];
+    expect(filterRows(all, { mine: true, me: "me@kiln.local", meAlso: ["mpvvliet"] }).map((r) => r.id).sort()).toEqual(["wi_a", "wi_c"]);
+    expect(filterRows(all, { mine: true, me: "me@kiln.local" }).map((r) => r.id)).toEqual(["wi_a"]);
+  });
+
   it("keeps a parent when only a child matches the status", () => {
     const out = filterRows(rows, { status: ["failed"] });
     expect(out.map((r) => r.id).sort()).toEqual(["wi_a", "wi_b"]);

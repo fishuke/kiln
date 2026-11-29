@@ -691,7 +691,11 @@ class ResumingSession extends CliSession {
     let resume = false;
     while (message !== undefined && !this.cancelled && !this.failed) {
       this.running = true;
-      await this.pump(this.opts.sandbox.spawn(this.bin, this.argsFor(message, resume), { cwd: this.opts.cwd, env: this.opts.env }));
+      const proc = this.opts.sandbox.spawn(this.bin, this.argsFor(message, resume), { cwd: this.opts.cwd, env: this.opts.env });
+      // The prompt is an argument; stdin stays piped by `docker exec -i`. Codex (0.163+) reads piped stdin to EOF
+      // before it starts, so leaving it open hangs the run. Steering resumes the session instead of writing here.
+      proc.closeStdin();
+      await this.pump(proc);
       this.running = false;
       message = this.queued.shift();
       resume = true;

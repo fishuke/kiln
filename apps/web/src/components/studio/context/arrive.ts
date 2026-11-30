@@ -85,16 +85,27 @@ const word = (p: Piece, start: number, now: number) => {
 };
 
 /**
- * Where the reader has got to: the start of the next word still waiting to appear, or undefined
- * when nothing is waiting. The agent's cursor stops here, so it moves with the words it writes.
+ * Where the writing has got to, among words that are waiting or still fading in: just after the
+ * word that started last, or before the first word when none has started yet. Undefined once every
+ * word has faded in. A word keeps fading for `ARRIVE.duration` after it starts, so the cursor stays
+ * after the last word until that word is fully visible instead of jumping ahead to where the text ends.
  */
-export function revealPoint(state: EditorState, now = Date.now()): number | undefined {
-  let next: { start: number; from: number } | undefined;
-  for (const d of key.getState(state)?.find() ?? []) {
-    const { start } = d.spec as { start: number };
-    if (start > now && (!next || start < next.start)) next = { start, from: d.from };
+export function frontier(pieces: (Arrived & { start: number })[], now: number): number | undefined {
+  let last: { start: number; to: number } | undefined;
+  let first: { start: number; from: number } | undefined;
+  for (const p of pieces) {
+    if (p.start + ARRIVE.duration <= now) continue;
+    if (p.start <= now) {
+      if (!last || p.start > last.start) last = p;
+    } else if (!first || p.start < first.start) first = p;
   }
-  return next?.from;
+  return last ? last.to : first?.from;
+}
+
+/** `frontier` for the words in the editor. The agent's cursor stops here, so it moves with the words it writes. */
+export function revealPoint(state: EditorState, now = Date.now()): number | undefined {
+  const pieces = (key.getState(state)?.find() ?? []).map((d) => ({ from: d.from, to: d.to, start: (d.spec as { start: number }).start }));
+  return frontier(pieces, now);
 }
 
 /** The plugin; `enabled` is read on each change, so it can follow "loaded" and reduced motion. */
@@ -138,9 +149,12 @@ export function arrivePlugin(enabled: () => boolean): Plugin<DecorationSet> {
         if (!set || set === key.getState(prev) || set === DecorationSet.empty) return;
         // Once the last word has faded in, the decorations go, so the text is plain text again.
         clearTimeout(timer);
-        timer = setTimeout(() => {
-          if (!view.isDestroyed && key.getState(view.state) !== DecorationSet.empty) view.dispatch(view.state.tr.setMeta(key, CLEAR));
-        }, Math.max(0, queueEnd - Date.now()) + ARRIVE.duration + 100);
+        timer = setTimeout(
+          () => {
+            if (!view.isDestroyed && key.getState(view.state) !== DecorationSet.empty) view.dispatch(view.state.tr.setMeta(key, CLEAR));
+          },
+          Math.max(0, queueEnd - Date.now()) + ARRIVE.duration + 100,
+        );
       },
       destroy: () => clearTimeout(timer),
     }),

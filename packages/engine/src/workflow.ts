@@ -12,6 +12,7 @@ import { isActive, transition, TRANSITIONS } from "./state";
 import { changedRepos, joinChangeSet, migrateWorkItem, prFor, setRepos, upsertPr, withChangeSetSection } from "./change-set";
 import { fileUrl } from "./media";
 import { reportedPullRequest } from "./runs";
+import { SESSION_INSTRUCTIONS, sessionPrompt, uploadUrls } from "./session-prompt";
 import { C, newId, type ForemanEvent, type Attachment, type ExecutionOverrides, type Gate, type Run, type RunMode, type Source, type WorkItem, type WorkItemState } from "./types";
 
 export type StageKind = "triage" | "spec" | "build" | "verify" | "review" | "preview" | "handoff" | "custom" | "blueprint";
@@ -1496,7 +1497,11 @@ export class Workflow {
     const messages = s.pending.map((m) => `${m.by}: ${m.text}`).join("\n\n");
     // Without the kept sandbox (a restart, the idle limit) Claude starts over: it gets the request and everything since.
     const cold = [this.briefing(wi), "", "This continues earlier work on this branch; the conversation so far is above.", "", "New:", messages].join("\n");
-    const prompt = first ? this.briefing(wi) : messages;
+    const warm = !first && Boolean(s.harnessSessionId) && this.k.runs.hasSession(wi.id);
+    const brief = warm
+      ? { prompt: messages, attachments: await this.linearUploads(wi, [messages]) }
+      : await this.sessionBrief(wi, first ? undefined : { author: s.pending.map((m) => m.by).join(", "), text: messages }, first ? this.briefing(wi) : cold);
+    const prompt = brief.prompt;
     wi.session = { ...s, turns: s.turns + 1, pending: [] };
     wi.blockedReason = undefined;
     if (wi.state !== "building") wi = this.move(wi, "building", first ? "session started" : "session continued");
@@ -1510,12 +1515,14 @@ export class Workflow {
       agent,
       stage: "session",
       prompt,
+      attachments: brief.attachments,
+      extraInstructions: SESSION_INSTRUCTIONS,
       workItem: wi,
       branch: this.branch(wi),
       push: true,
       overrides: wi.execution,
       workItemBudgetUsd: this.itemBudget(wi),
-      session: { key: wi.id, ...(s.harnessSessionId ? { resume: s.harnessSessionId, coldPrompt: cold } : {}) },
+      session: { key: wi.id, ...(warm ? { resume: s.harnessSessionId, coldPrompt: cold } : {}) },
       ask: true,
     });
     const fresh = this.get(wi.id)!;
@@ -1560,6 +1567,35 @@ export class Workflow {
     fresh.session = { ...(fresh.session ?? { turns: 1, pending: [] }), pending: [...(fresh.session?.pending ?? []), { by, text }] };
     this.save(fresh);
     void this.advance(id);
+  }
+
+  /**
+   * A session's prompt from its Linear issue: the issue, its comment threads and the repository, with the files
+   * uploaded to the issue downloaded for the agent. Without the Linear app (or for another source), `fallback`.
+   */
+  private async sessionBrief(wi: Item, newComment: { author: string; text: string } | undefined, fallback: string): Promise<{ prompt: string; attachments: Attachment[] }> {
+    const api = this.k.integrations.linearAgent;
+    const issueId = wi.source.provider === "linear" ? wi.source.issueId : undefined;
+    const issue = api && issueId ? await api.issueContext(issueId).catch(() => undefined) : undefined;
+    if (!issue) return { prompt: fallback, attachments: [] };
+    const repos = (this.changeSets(wi) && wi.repos?.length ? wi.repos.map((r) => r.repo) : [`${this.repoOf(wi).owner}/${this.repoOf(wi).name}`]).map((name) => ({ name, baseBranch: "the repository's default branch" }));
+    const texts = [issue.description, ...issue.comments.map((c) => c.body), newComment?.text ?? ""];
+    return { prompt: sessionPrompt({ issue, repositories: repos, newComment }), attachments: await this.linearUploads(wi, texts) };
+  }
+
+  /** Files on Linear's upload host that `texts` link to, stored as the turn's attachments (at most 20). */
+  private async linearUploads(wi: Item, texts: string[]): Promise<Attachment[]> {
+    const api = this.k.integrations.linearAgent;
+    if (!api || wi.source.provider !== "linear") return [];
+    const out: Attachment[] = [];
+    for (const url of uploadUrls(texts.join("\n")).slice(0, 20)) {
+      const file = await api.download(url).catch(() => undefined);
+      if (!file) continue;
+      const name = decodeURIComponent(url.split("?")[0]!.split("/").at(-1) || "file");
+      const upload = await this.k.files.upload({ name, contentType: file.contentType, bytes: file.bytes, uploader: "linear", factory: wi.factory }).catch(() => undefined);
+      if (upload) out.push(upload);
+    }
+    return out;
   }
 
   /** "stop" in a session: the running turn stops, and the task waits for the next message. */

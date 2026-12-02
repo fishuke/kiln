@@ -157,6 +157,37 @@ describe("session work items (ADR-021)", () => {
     expect(kiln.workflow.get(wi.id)!.state).toBe("cancelled");
   });
 
+  it("briefs the agent with the Linear issue, its comments and its uploads", async () => {
+    const { kiln, harness, linear, start, say } = sessionKiln(edit);
+    const shot = "https://uploads.linear.app/o/i/shot.png";
+    linear.issues.i1 = {
+      id: "i1",
+      identifier: "ENG-7",
+      title: "Fix login",
+      description: `It breaks.\n\n![shot](${shot})`,
+      url: "https://linear.app/acme/issue/ENG-7",
+      state: "Todo",
+      labels: [],
+      assignee: { name: "Ada" },
+      comments: [{ id: "c1", author: "Ada", createdAt: "2026-12-01T10:00:00Z", body: "Only on Safari." }],
+    };
+    linear.uploads[shot] = { bytes: new TextEncoder().encode("png"), contentType: "image/png" };
+    const wi = await start();
+    await waitFor(kiln, wi.id, ["handed_off"]);
+    const first = harness.started[0]!;
+    expect(first.prompt).toContain("<identifier>ENG-7</identifier>");
+    expect(first.prompt).toContain("Only on Safari.");
+    expect(first.prompt).toMatch(/\.kiln\/attachments\/[^\s]*shot\.png/);
+    expect(first.instructions).toContain("<task_management_instructions>");
+    // When the sandbox is gone, the next turn gets the issue again with the new message to address.
+    await kiln.runs.releaseSession(wi.id);
+    await say("and the footer");
+    await waitFor(kiln, wi.id, ["building"], 2000).catch(() => undefined);
+    await waitFor(kiln, wi.id, ["handed_off"]);
+    expect(harness.started[1]!.prompt).toMatch(/<new_comment_to_address>[\s\S]*and the footer/);
+    expect(harness.started[1]!.prompt).toContain("Only on Safari.");
+  });
+
   it("starts cold with the conversation so far when the sandbox is gone", async () => {
     const { kiln, harness, start, say } = sessionKiln(edit);
     const wi = await start();

@@ -417,6 +417,8 @@ describe("claude code sessions and questions", () => {
     // With a question callback the CLI asks Kiln about tools instead of skipping permissions; Kiln allows every other tool.
     expect(spawned[0]).toEqual(expect.arrayContaining(["--permission-prompt-tool", "stdio"]));
     expect(spawned[0]).not.toContain("bypassPermissions");
+    // The agent asks with AskUserQuestion; Kiln's own ask_user tool is not offered.
+    expect(spawned[0]!.join(" ")).toContain("mcp__kiln__ask_user");
   });
 });
 

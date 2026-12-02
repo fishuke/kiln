@@ -1499,6 +1499,11 @@ export class RunService {
   }
 
   /** The session is over (its task closed): destroy its kept sandbox. */
+  /** Whether a session's sandbox is kept for its next turn. */
+  hasSession(key: string) {
+    return this.kept.has(key);
+  }
+
   async releaseSession(key: string) {
     const kept = this.takeSession(key);
     await kept?.sandbox.destroy().catch(() => {});

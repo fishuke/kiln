@@ -337,7 +337,7 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
       systemPrompt: { type: "preset", preset: "claude_code", append: opts.instructions },
       // With a question callback Claude asks Kiln about each tool: every tool is allowed, and AskUserQuestion goes to a person.
       ...(opts.onQuestion
-        ? { permissionMode: "default" as const, canUseTool: answerQuestions(opts.onQuestion) }
+        ? { permissionMode: "default" as const, canUseTool: answerQuestions(opts.onQuestion), disallowedTools: ["mcp__kiln__ask_user"] }
         : { permissionMode: "bypassPermissions" as const, allowDangerouslySkipPermissions: true }),
       ...(opts.resume ? { resume: opts.resume } : {}),
       abortController: session.abort,

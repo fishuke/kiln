@@ -25,6 +25,8 @@ An automation can start **session** work items (`session: true` in its frontmatt
 - **After each turn.** Kiln pushes the branch, opens or updates a draft pull request, attaches it to the issue and posts the agent's last message as the session's response. The task waits in `handed_off` for a reply, a merge or a close.
 - **Stop and close.** "stop" (or Linear's stop signal) interrupts the running turn. The issue being unassigned, moved to a completed or canceled state, or deleted cancels the task and destroys the sandbox.
 - **Prompt.** A session turn gets the issue as the agent sees it in Atlas: the issue fields, every comment thread, attachments downloaded into the sandbox, the repositories it works in and the base branch.
+- **Routing.** The first turn picks the repositories: a `[repo=name#branch]` tag, labels, words in the issue, project, team, then a repository without rules. When nothing matches, every repository is checked out and the agent asks which one.
+- **Open egress.** A runner may list `*` as its egress: any public host, never private addresses or cloud metadata. This amends ADR-018; a factory opts in through its runner.
 
 Everything else Kiln enforces stays the same:
 

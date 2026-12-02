@@ -53,7 +53,7 @@ Ask: "May I read <tracker project> and <Slack channels> to learn where work come
 Start from a template, then change it to match the evidence:
 
 \`\`\`sh
-kiln init kiln --template sdlc    # or single-repo, po-feature, incident
+kiln init kiln --template sdlc    # or single-repo, po-feature, incident, linear-session
 \`\`\`
 
 Use \`kiln schema <kind>\` whenever you need the exact keys of a file.

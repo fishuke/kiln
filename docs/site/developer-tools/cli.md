@@ -19,7 +19,7 @@ Factory Architect (your favorite coding agent writes your factory)
   kiln bench from-prs --repo owner/name [--limit 20] [--dir kiln]     Backtest suite from recent merged pull requests
 
 Definitions (local)
-  kiln init [dir] [--template sdlc|single-repo|po-feature|incident]   Scaffold a definition tree
+  kiln init [dir] [--template sdlc|single-repo|po-feature|incident|linear-session]   Scaffold a definition tree
   kiln validate [path]                                                Schema and reference checks; exit 1 on errors
   kiln diff [path] [--against applied|<path>] [--factory <id>]        What an apply would change
   kiln import <src> [out]                                             Convert a v1alpha1 tree to kiln/v1

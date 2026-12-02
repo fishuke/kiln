@@ -16,6 +16,7 @@ On Docker, the proxy decides per sandbox, by the sandbox's address on the egress
 - Kiln finds the proxy by the image label `kiln.egress-proxy=1` on the egress network and sets rules with `docker exec`. A sandbox that needs the network does not start when the proxy is missing; the error names the command to start it.
 - The server list (`KILN_EGRESS_ALLOW`) stays what every sandbox may reach. Order: a sandbox's denied hosts, then the server list, then the sandbox's own list, then deny.
 - An entry is a literal host name or address. A leading dot (`.example.com`) also covers subdomains.
+- Amended by ADR-021: the entry `*` alone is open egress. The proxy answers it with a separate check (`open`) after the server list and the sandbox's literal entries, and denies private, loopback and link-local destination addresses, single-label names and cloud metadata before it. Literal entries, including private addresses, keep working as before.
 
 Sandboxes also get the API's sandbox-facing URL (`KILN_SANDBOX_URL`). `KILN_PUBLIC_URL` stays the URL for webhooks and links. With Docker and a localhost public URL the default is `http://host.docker.internal:<port>`, since localhost inside a container is not the API.
 

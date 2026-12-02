@@ -27,7 +27,7 @@ The directory name is the agent's name. Other files refer to the agent by that n
 | `agentType` | enum | `CUSTOM` | The role. See below. |
 | `spawnableBy` | list of agent names | `[foreman]` | Every name must be an agent in the tree. |
 | `idleTimeoutMinutes` | integer 1–60 | 10 | |
-| `harness` | object | inherited | `type` (`claude-code`, `codex`, `opencode`), optional `model`, optional `reasoningLevel` (`low`, `medium`, `high`), optional `auth`. See [Harness credentials](../infrastructure/harnesses.md#credentials). |
+| `harness` | object | inherited | `type` (`claude-code`, `codex`, `opencode`), optional `model`, optional `reasoningLevel` (`low`, `medium`, `high`, `xhigh`, `max`), optional `fallbackModel` (Claude Code), optional `auth`. See [Harness credentials](../infrastructure/harnesses.md#credentials). |
 | `model` | string | inherited | A model name, or `router:<name>` for a router in `routers/`. |
 | `runner` | string | inherited | A file name in `runners/`, without `.yaml`. |
 | `secrets` | list | inherited | Names of Kiln secrets. A raw secret that is set is passed to the run as an environment variable with the same name. A typed secret passes its provider variables. See [Secrets](../management/secrets-mcps-environments.md#secrets). |
@@ -1010,6 +1010,7 @@ Generated from `packages/schema`. Unknown keys are errors. Run `kiln schema <kin
 | `agentDefaults.harness.type` | `claude-code` \| `codex` \| `opencode` \| `gemini` \| `pi` | yes |  |
 | `agentDefaults.harness.model` | string |  |  |
 | `agentDefaults.harness.reasoningLevel` | `low` \| `medium` \| `high` \| `xhigh` \| `max` |  |  |
+| `agentDefaults.harness.fallbackModel` | string |  |  |
 | `agentDefaults.harness.auth` | object \| object \| object \| object \| null |  |  |
 | `agentDefaults.model` | string \| null |  |  |
 | `agentDefaults.runner` | string \| null |  |  |
@@ -1072,6 +1073,7 @@ Generated from `packages/schema`. Unknown keys are errors. Run `kiln schema <kin
 | `harness.type` | `claude-code` \| `codex` \| `opencode` \| `gemini` \| `pi` | yes |  |
 | `harness.model` | string |  |  |
 | `harness.reasoningLevel` | `low` \| `medium` \| `high` \| `xhigh` \| `max` |  |  |
+| `harness.fallbackModel` | string |  |  |
 | `harness.auth` | object \| object \| object \| object \| null |  |  |
 | `model` | string \| null |  |  |
 | `runner` | string \| null |  |  |
@@ -1103,6 +1105,7 @@ Generated from `packages/schema`. Unknown keys are errors. Run `kiln schema <kin
 | `harness.type` | `claude-code` \| `codex` \| `opencode` \| `gemini` \| `pi` | yes |  |
 | `harness.model` | string |  |  |
 | `harness.reasoningLevel` | `low` \| `medium` \| `high` \| `xhigh` \| `max` |  |  |
+| `harness.fallbackModel` | string |  |  |
 | `harness.auth` | object \| object \| object \| object \| null |  |  |
 | `model` | string \| null |  |  |
 | `runner` | string \| null |  |  |
@@ -1247,6 +1250,7 @@ Generated from `packages/schema`. Unknown keys are errors. Run `kiln schema <kin
 | `configurations[].agents[].harness.type` | `claude-code` \| `codex` \| `opencode` \| `gemini` \| `pi` | yes |  |
 | `configurations[].agents[].harness.model` | string |  |  |
 | `configurations[].agents[].harness.reasoningLevel` | `low` \| `medium` \| `high` \| `xhigh` \| `max` |  |  |
+| `configurations[].agents[].harness.fallbackModel` | string |  |  |
 | `configurations[].agents[].harness.auth` | object \| object \| object \| object \| null |  |  |
 | `configurations[].runner` | string |  |  |
 | `tasks` | list of string | yes |  |
@@ -2417,7 +2421,7 @@ Factory Architect (your favorite coding agent writes your factory)
   kiln bench from-prs --repo owner/name [--limit 20] [--dir kiln]     Backtest suite from recent merged pull requests
 
 Definitions (local)
-  kiln init [dir] [--template sdlc|single-repo|po-feature|incident]   Scaffold a definition tree
+  kiln init [dir] [--template sdlc|single-repo|po-feature|incident|linear-session]   Scaffold a definition tree
   kiln validate [path]                                                Schema and reference checks; exit 1 on errors
   kiln diff [path] [--against applied|<path>] [--factory <id>]        What an apply would change
   kiln import <src> [out]                                             Convert a v1alpha1 tree to kiln/v1
@@ -3207,7 +3211,7 @@ The [command guard](../configuration/decisions.md#command-guard) rates shell com
 
 ### Network is closed by default
 
-Traffic from a sandbox goes through Kiln's egress proxy, which allows only the hosts of the run's repositories, the runner's `egress` list and the server's own short list. Everything else is unreachable. On Docker the proxy keeps one rule per sandbox, so a run cannot use a host another run listed (ADR-018). On Kubernetes, a NetworkPolicy allows only DNS and the proxy.
+Traffic from a sandbox goes through Kiln's egress proxy, which allows only the hosts of the run's repositories, the runner's `egress` list and the server's own short list. Everything else is unreachable. On Docker the proxy keeps one rule per sandbox, so a run cannot use a host another run listed (ADR-018). A runner with `egress: ["*"]` reaches any public host; private addresses, cloud metadata and the runner's denied hosts stay blocked, also when a public name resolves to a private address (ADR-021). On Kubernetes, a NetworkPolicy allows only DNS and the proxy.
 
 ### Sandboxes are locked down
 
@@ -3286,7 +3290,7 @@ harness: { type: claude-code, model: claude-sonnet-5-5 }
 | `gemini` | `gemini` | Gemini CLI in headless mode (`--output-format stream-json`). Reads `GEMINI_API_KEY` or `GOOGLE_API_KEY`. |
 | `pi` | `pi` | The Pi coding agent in JSON mode. Reads Anthropic, OpenAI, OpenRouter or Gemini keys. |
 
-`reasoningLevel` takes `low`, `medium`, `high`, `xhigh` or `max` where the harness supports it. `auth` also accepts the v1alpha1 spellings `managedSecret` (same as `secret`) and `workerEnvironment` (same as `worker`). Claude Code thinking is recorded as `reasoning` run events with how long the model thought.
+`reasoningLevel` takes `low`, `medium`, `high`, `xhigh` or `max`; Claude Code gets it as its effort. `fallbackModel` (Claude Code) is the model Claude switches to when `model` is overloaded or unavailable. `auth` also accepts the v1alpha1 spellings `managedSecret` (same as `secret`) and `workerEnvironment` (same as `worker`). Claude Code thinking is recorded as `reasoning` run events with how long the model thought.
 
 The harness program must be installed in the runner's image. Pin its version in the image, because flags and output formats change between releases.
 
@@ -3438,7 +3442,7 @@ egress:
 | `backend`                                     | `docker`            | `docker` or `kubernetes`. The server must have that backend.                                                                                                                                                                                      |
 | `shape`                                       | none                | `vcpus` and `memoryGb`. Sets CPU and memory limits.                                                                                                                                                                                                     |
 | `setupCommands`                               | `[]`                | Run in order after the repositories are cloned, inside each repository (so `pnpm install` finds its `package.json` and the `packageManager` pin). A failing command fails the run. Kiln's runner image has a corepack that runs pnpm 11 and later.      |
-| `egress`                                      | `[]`                | Extra host names the sandbox may reach, such as package registries and your model gateway. The hosts of the repositories it clones are always allowed.                                                                                                  |
+| `egress`                                      | `[]`                | Extra host names the sandbox may reach, such as package registries and your model gateway. The hosts of the repositories it clones are always allowed. `"*"` opens the internet on Docker: every public host except `deniedHosts`, while private, loopback and link-local addresses, single-label names and cloud metadata stay blocked (ADR-021). On Kubernetes, `"*"` adds nothing; the proxy there enforces the server list only.                                                                                                  |
 | `platform.linux.registryCredentialSecretName` | none                | A team `docker_registry` or `aws_ecr` secret for a private image. See [Private images](../management/secrets-mcps-environments.md#private-images).                                                                                                      |
 | `description`                                 | none                |                                                                                                                                                                                                                                                         |
 

@@ -253,7 +253,8 @@ export function egressAllowlist(spec: SandboxSpec): string[] {
  * the hosts it may never reach. Only literal host names and addresses pass (a leading dot covers subdomains).
  */
 export function egressRule(spec: SandboxSpec): { allow: string[]; deny: string[] } {
-  const hosts = (list: string[]) => [...new Set(list.map((h) => h.trim().toLowerCase()))].filter((h) => /^\.?[a-z0-9]([a-z0-9.:-]*[a-z0-9])?$/.test(h));
+  // `*` alone is open egress: every host except the denied ones and private addresses (the proxy enforces both).
+  const hosts = (list: string[]) => [...new Set(list.map((h) => h.trim().toLowerCase()))].filter((h) => h === "*" || /^\.?[a-z0-9]([a-z0-9.:-]*[a-z0-9])?$/.test(h));
   return { allow: hosts(egressAllowlist(spec)), deny: hosts(spec.deniedHosts ?? []) };
 }
 

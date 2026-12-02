@@ -1,0 +1,11 @@
+description: Block only clearly destructive commands; never stop the agent to ask
+provider: jev
+state: [command, cwd, repo, branch]
+questions:
+  risk_level: { type: choice, options: [safe, risky, destructive] }
+  remote_exec: { type: probability }
+  touches_prod: { type: probability }
+policy:
+  block: "risk_level.destructive >= 0.9 or touches_prod >= 0.9"
+on_error: allow
+timeout_ms: 800

@@ -1,0 +1,6 @@
+description: Linux sandbox with Node 22, pnpm and gh, and open internet access (private addresses stay blocked)
+backend: docker
+shape: { vcpus: 4, memoryGb: 8 }
+setupCommands:
+  - corepack enable
+egress: ["*"]

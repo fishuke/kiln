@@ -27,6 +27,8 @@ export const Harness = z
     type: HarnessType,
     model: z.string().optional(),
     reasoningLevel: z.enum(["low", "medium", "high", "xhigh", "max"]).optional(),
+    /** Claude Code: the model to use when `model` is overloaded or unavailable. */
+    fallbackModel: z.string().optional(),
     auth: HarnessAuth.nullable().optional(),
   })
   .strict();

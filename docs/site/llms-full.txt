@@ -4546,6 +4546,10 @@ repositories:
 
 You can also connect GitLab from the API with the group path and manager token; see [Connections](connections.md). Per-factory bot tokens are not used yet: forge work uses the one manager token.
 
+For a project in your personal namespace, a personal access token with the `api` scope works as `GITLAB_TOKEN`. Without the group webhook, bot mentions and merges don't reach Kiln; start work from the web app or the API instead.
+
+Runs clone and push GitLab projects with this token (`https://oauth2:<token>@<host>/<group>/<project>.git`), so the agent in a run can read it. Limit the token to the projects your factories work on.
+
 ## Starting work
 
 | Event | Fires when |

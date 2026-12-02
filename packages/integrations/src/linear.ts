@@ -122,6 +122,9 @@ export type LinearIssueContext = {
   priority?: number;
   branchName?: string;
   labels: string[];
+  team?: string;
+  project?: string;
+  parentBranch?: string;
   assignee?: { name: string; url?: string; gitHubUserId?: string };
   comments: LinearComment[];
 };
@@ -227,6 +230,7 @@ export class HttpLinearAgentApi implements LinearAgentApi {
     type User = { displayName?: string; name?: string; url?: string; gitHubUserId?: string } | null;
     const r = await this.gql<{ issue: Record<string, any> | null }>(
       `query($id: String!) { issue(id: $id) { id identifier title description url priority branchName state { name } labels { nodes { name } }
+        team { key } project { name } parent { branchName }
         assignee { displayName name url gitHubUserId }
         comments(first: 250) { nodes { id body createdAt parent { id } user { displayName name } botActor { name } } } } }`,
       { id: issueId },
@@ -245,6 +249,9 @@ export class HttpLinearAgentApi implements LinearAgentApi {
       priority: i.priority ?? undefined,
       branchName: i.branchName ?? undefined,
       labels: (i.labels?.nodes ?? []).map((l: { name: string }) => l.name),
+      team: i.team?.key ?? undefined,
+      project: i.project?.name ?? undefined,
+      parentBranch: i.parent?.branchName ?? undefined,
       ...(a ? { assignee: { name: a.displayName || a.name || "", url: a.url, gitHubUserId: a.gitHubUserId ?? undefined } } : {}),
       comments: comments
         .map((c) => ({ id: c.id, parentId: c.parent?.id, author: c.user?.displayName || c.user?.name || c.botActor?.name || "Unknown", createdAt: c.createdAt, body: c.body }))

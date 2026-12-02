@@ -99,6 +99,11 @@ export const Repository = z
     deferred: z.boolean().default(false),
     /** What the repository holds; helps triage pick the repository in a factory with several. */
     description: z.string().optional(),
+    /** Which Linear sessions work in this repository (ADR-021): issue labels, words in the issue, project and team names or keys. */
+    routing: z
+      .object({ labels: z.array(z.string()).optional(), keywords: z.array(z.string()).optional(), projects: z.array(z.string()).optional(), teams: z.array(z.string()).optional() })
+      .strict()
+      .optional(),
   })
   .strict();
 

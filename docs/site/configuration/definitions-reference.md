@@ -25,6 +25,11 @@ Generated from `packages/schema`. Unknown keys are errors. Run `kiln schema <kin
 | `repositories[].name` | string | yes |  |
 | `repositories[].deferred` | boolean |  | default `false` |
 | `repositories[].description` | string |  |  |
+| `repositories[].routing` | object |  |  |
+| `repositories[].routing.labels` | list of string |  |  |
+| `repositories[].routing.keywords` | list of string |  |  |
+| `repositories[].routing.projects` | list of string |  |  |
+| `repositories[].routing.teams` | list of string |  |  |
 | `change_sets` | boolean |  |  |
 | `integrations` | list of `github` \| `gitlab` \| `slack` \| `linear` \| `jira` \| `discord` \| `microsoft-teams` \| `teams` \| `azure_devops` \| `bitbucket` \| object |  | default `[]` |
 | `github` | object |  |  |

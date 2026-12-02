@@ -930,7 +930,10 @@ export class RunService {
         if (input.kind === "benchmark") await sh(isolatePinCommand(branch));
       }
       else if (input.branch) {
-        steps.push(`{ git fetch -q origin ${input.branch} 2>/dev/null && git checkout -q -B ${input.branch} FETCH_HEAD || git checkout -q -B ${input.branch}; }`);
+        // A new branch starts from the work item's base for this repository (a session's routing), else the default branch.
+        const base = input.workItem?.repos?.find((x) => x.repo.toLowerCase() === repoKey(r).toLowerCase())?.base;
+        const fromBase = base && /^[\w][\w./-]*$/.test(base) ? ` || { git fetch -q origin ${base} 2>/dev/null && git checkout -q -B ${input.branch} FETCH_HEAD; }` : "";
+        steps.push(`{ git fetch -q origin ${input.branch} 2>/dev/null && git checkout -q -B ${input.branch} FETCH_HEAD${fromBase} || git checkout -q -B ${input.branch}; }`);
       }
       steps.push("git rev-parse HEAD");
       const head = (await sh(steps.join("\n"))).stdout.trim().split("\n").at(-1) ?? "";

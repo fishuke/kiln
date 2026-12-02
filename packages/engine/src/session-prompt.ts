@@ -54,6 +54,8 @@ export function sessionPrompt(input: {
   issue: LinearIssueContext;
   repositories: SessionRepository[];
   newComment?: { author: string; text: string };
+  /** No routing rule picked a repository: the agent asks which before it changes code. */
+  askRepository?: boolean;
 }): string {
   const { issue, repositories } = input;
   const context =
@@ -97,6 +99,11 @@ export function sessionPrompt(input: {
       "</new_comment_to_address>",
       "",
       "IMPORTANT: Focus specifically on addressing the new comment above. This is a new request that requires your attention.",
+    );
+  if (input.askRepository)
+    parts.push(
+      "",
+      `<repository_selection>\nNo routing rule picked a repository for this issue, so every repository is checked out. Before you change any code, call \`AskUserQuestion\` to ask which of these to work in: ${repositories.map((r) => r.name).join(", ")}.\n</repository_selection>`,
     );
   parts.push("", INTERACTION);
   return parts.join("\n");

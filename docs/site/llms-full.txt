@@ -971,6 +971,11 @@ Generated from `packages/schema`. Unknown keys are errors. Run `kiln schema <kin
 | `repositories[].name` | string | yes |  |
 | `repositories[].deferred` | boolean |  | default `false` |
 | `repositories[].description` | string |  |  |
+| `repositories[].routing` | object |  |  |
+| `repositories[].routing.labels` | list of string |  |  |
+| `repositories[].routing.keywords` | list of string |  |  |
+| `repositories[].routing.projects` | list of string |  |  |
+| `repositories[].routing.teams` | list of string |  |  |
 | `change_sets` | boolean |  |  |
 | `integrations` | list of `github` \| `gitlab` \| `slack` \| `linear` \| `jira` \| `discord` \| `microsoft-teams` \| `teams` \| `azure_devops` \| `bitbucket` \| object |  | default `[]` |
 | `github` | object |  |  |
@@ -4769,12 +4774,32 @@ triggers:
 - One agent works the request at once. There is no triage, spec or review run first. When `agent` names a foreman, the factory's implementer does the work.
 - The first turn's prompt is the issue as the agent sees it: its fields, assignee and labels, every comment thread, and the repository. Images and files uploaded to the issue or its comments are downloaded into `.kiln/attachments/`. The agent also gets instructions to keep a task list and to end each turn with the answer, the pull request link or a question.
 - The agent asks with Claude's `AskUserQuestion`. Kiln's own `ask_user` tool is not offered in a session.
+- The first turn picks the repositories, in this order:
+  1. a tag in the description: `[repo=web]`, `[repo=web#release]` (with a base branch), or `repos=api,web`,
+  2. the issue's labels, matched against each repository's `routing.labels`,
+  3. words in the title and description: a repository's name, its `routing.keywords` and its labels,
+  4. the issue's project (`routing.projects`), then its team key (`routing.teams`),
+  5. the first repository without routing rules.
+
+  When nothing matches, every repository is checked out, and the agent asks which one to work in. Several matches make a change set, with one pull request per repository. The branch starts from the tag's base branch, else the parent issue's branch, else the default branch, and each pull request targets that same base.
 - The agent works in turns. After each turn, Kiln pushes the branch, opens or updates a draft pull request, and posts the agent's answer with the pull request link. Then the task waits in Handed off.
 - A reply during a turn goes into the running turn. A reply after a turn starts the next turn in the same sandbox, and Claude resumes its own session. The new turn's prompt holds only the new messages.
 - If the sandbox is gone (a restart, or 24 hours without a message), the next turn starts in a new sandbox with the issue, every comment, and the new messages to address.
 - A question the agent asks is a question in the session. The agent waits for the answer for up to 7 days.
 - `stop` (Linear's stop button or the word) stops the running turn. The task waits for the next message.
 - When the issue moves to Done, the task completes. When it is canceled, or Kiln is unassigned, the task is cancelled. In both cases the sandbox is destroyed.
+
+Routing rules live on the factory's repositories:
+
+```yaml
+repositories:
+  - owner: acme
+    name: api
+    routing: { labels: [backend], keywords: [graphql], teams: [API] }
+  - owner: acme
+    name: web
+    routing: { labels: [frontend], projects: [Storefront] }
+```
 
 ## What Kiln does in Linear
 

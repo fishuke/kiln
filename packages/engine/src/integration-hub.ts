@@ -381,8 +381,9 @@ export class IntegrationHub {
   async onStageChanged(wi: WorkItem, to: string) {
     const api = this.linearAgent;
     if (!api || !wi.source.sessionId) return;
-    const stage = HOME_STAGE[STAGE_OF_STATE[to] ?? ""] ?? to;
-    await api.activity(wi.source.sessionId, { type: "thought", body: `${stage}: ${wi.title}` }).catch(() => {});
+    // A blocked task says why; the state name alone tells the person nothing.
+    const body = to === "blocked" ? `Blocked: ${wi.blockedReason ?? "waiting for a person"}` : `${HOME_STAGE[STAGE_OF_STATE[to] ?? ""] ?? to}: ${wi.title}`;
+    await api.activity(wi.source.sessionId, { type: "thought", body }).catch(() => {});
   }
 
   /** Each run's work, streamed into the Linear session its work item came from. */

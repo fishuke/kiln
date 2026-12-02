@@ -20,3 +20,4 @@
 - [0018](./0018-per-sandbox-egress-rules.md) Each Docker sandbox has its own egress rule (proposed)
 - [0019](./0019-studio-context.md) Studio Context: a shared document the prototype is built from, changed by the agent only through tools, with editors and viewers
 - [0020](./0020-change-sets-and-stack-previews.md) Change sets across repositories, proved on a stack preview
+- [0021](./0021-linear-session-runner.md) Linear session runner: one agent session per issue (proposed)

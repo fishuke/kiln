@@ -23,6 +23,8 @@ function issueFields(i: Payload) {
     project_names: uniq([i.project?.name]),
     state_ids: uniq([i.stateId ?? i.state?.id]),
     state_names: uniq([i.state?.name]),
+    /** Linear's state type: triage, backlog, unstarted, started, completed or canceled. */
+    state_types: uniq([i.state?.type]),
     assignee_ids: uniq([i.assigneeId ?? i.assignee?.id]),
     creator_ids: uniq([i.creatorId ?? i.creator?.id]),
     labels: ((i.labels ?? []) as { name: string }[]).map((l) => l.name),
@@ -51,6 +53,9 @@ export function normalizeLinearEvents(payload: Payload, deliveryId?: string, opt
     const from = payload.updatedFrom ?? {};
     const out: IncomingEvent[] = [];
     if ("assigneeId" in from && (d.assigneeId ?? d.assignee?.id)) out.push(ev("issue_assigned", { ...fields, assignee: d.assignee?.name }));
+    // The factory's app was taken off the issue (as assignee or as delegate): its session work stops.
+    const app = options.appUserId;
+    if (app && ["assigneeId", "delegateId"].some((key) => key in from && from[key] === app && d[key] !== app)) out.push(ev("issue_unassigned", fields));
     if ("labelIds" in from) {
       const before = new Set((from.labelIds ?? []) as string[]);
       const added = ((d.labelIds ?? []) as string[]).filter((id) => !before.has(id));
@@ -79,7 +84,10 @@ export function normalizeLinearEvents(payload: Payload, deliveryId?: string, opt
     const issue = s.issue ?? {};
     const fields = { ...issueFields(issue), sessionId: s.id, creator_ids: uniq([s.creatorId ?? s.creator?.id]), ...who(actor, s.creator ?? { id: s.creatorId }) };
     if (payload.action === "created") return [ev("agent_session_created", { ...fields, text: s.comment?.body ?? payload.promptContext, authorIsSelf: false, authorIsBot: false })];
-    if (payload.action === "prompted") return [ev("agent_session_prompted", { ...fields, text: payload.agentActivity?.content?.body ?? payload.agentActivity?.body, authorIsSelf: false, authorIsBot: false })];
+    if (payload.action === "prompted")
+      return [
+        ev("agent_session_prompted", { ...fields, text: payload.agentActivity?.content?.body ?? payload.agentActivity?.body, signal: payload.agentActivity?.signal, authorIsSelf: false, authorIsBot: false }),
+      ];
   }
   return [];
 }

@@ -4787,6 +4787,22 @@ triggers:
 - If the sandbox is gone (a restart, or 24 hours without a message), the next turn starts in a new sandbox with the issue, every comment, and the new messages to address.
 - A question the agent asks is a question in the session. The agent waits for the answer for up to 7 days.
 - `stop` (Linear's stop button or the word) stops the running turn. The task waits for the next message.
+- A review on the session's pull request is the next message in the session, so the agent addresses it in a new turn.
+- In the session, the agent's messages are thoughts, and each tool call is an action with its result. A todo list or task (`TodoWrite`, `TaskCreate`, `TaskUpdate`) shows as a checklist thought: ✅ done, 🔄 in progress, ⏳ to do. `AskUserQuestion` shows only as its question. The turn's last message is the response; it is not posted twice. Kiln's own stage thoughts ("Building", "Reviewing") are not posted for a session; a blocked session still says why.
+- One Linear session is one task. When several session automations match, the one whose trigger filters on `labels` goes first. Use that to pick an agent and a model per label, for example a `debugger` agent for issues labeled Bug:
+
+  ```markdown
+  ---
+  agent: debugger
+  model: claude-opus-5-5
+  session: true
+  triggers:
+    - provider: linear
+      event: agent_session_created
+      filter:
+        labels: [Bug]
+  ---
+  ```
 - When the issue moves to Done, the task completes. When it is canceled, or Kiln is unassigned, the task is cancelled. In both cases the sandbox is destroyed.
 
 Routing rules live on the factory's repositories:

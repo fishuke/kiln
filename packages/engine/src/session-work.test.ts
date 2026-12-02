@@ -200,6 +200,46 @@ describe("session work items (ADR-021)", () => {
     expect(forge.pulls[0]).toMatchObject({ repo: "acme/web", base: "main", draft: true });
   });
 
+  it("shows the agent's work, not Kiln's stages, and continues on a pull request review", async () => {
+    const { kiln, harness, linear, forge, start } = sessionKiln(edit);
+    const wi = await start();
+    await waitFor(kiln, wi.id, ["handed_off"]);
+    const thoughts = linear.activities.filter((a) => a.activity.type === "thought").map((a) => a.activity.body);
+    expect(thoughts.some((t) => /^(Building|Reviewing):/.test(t))).toBe(false);
+    const pr = forge.pulls[0]!;
+    await kiln.automations.handle({
+      provider: "github",
+      event: "pull_request_review_submitted",
+      data: { repo: pr.repo, number: pr.number, text: "Rename the button.", author: "ada", review_state: "changes_requested" },
+      deliveryId: "r1",
+    });
+    await waitFor(kiln, wi.id, ["building"], 2000).catch(() => undefined);
+    await waitFor(kiln, wi.id, ["handed_off"]);
+    expect(harness.started).toHaveLength(2);
+    expect(harness.started[1]!.prompt).toContain("Rename the button.");
+  });
+
+  it("starts one task per Linear session: a label's session automation wins over the default", async () => {
+    const harness = new FakeHarness(edit);
+    const { kiln } = createTestKiln({
+      preview: false,
+      harness: () => harness,
+      adapters: { linearAgent: new FakeLinearAgentApi() },
+      tree: sampleTree({
+        "automations/linear/automation.md": SESSION,
+        "agents/debugger/agent.md": "---\nagentType: IMPLEMENT\n---\nFind the root cause first.\n",
+        "automations/bugs/automation.md":
+          "---\nagent: debugger\nsession: true\ntriggers:\n  - provider: linear\n    event: agent_session_created\n    filter:\n      labels: [Bug]\n---\n",
+      }),
+    });
+    const created = (labels: string[], id: string) =>
+      kiln.automations.handle(ev("agent_session_created", { issueId: id, title: "Fix", body: "fix", text: "fix", sessionId: `s-${id}`, labels }, `d-${id}`));
+    const bug = await created(["Bug"], "i1");
+    const agentOf = (w: unknown) => (w as { plan?: { stages: { agent?: string }[] } }).plan?.stages[0]?.agent;
+    expect(bug.started.map(agentOf)).toEqual(["debugger"]);
+    expect((await created([], "i2")).started.map(agentOf)).toEqual(["implement"]);
+  });
+
   it("starts cold with the conversation so far when the sandbox is gone", async () => {
     const { kiln, harness, start, say } = sessionKiln(edit);
     const wi = await start();

@@ -381,16 +381,22 @@ export class IntegrationHub {
   async onStageChanged(wi: WorkItem, to: string) {
     const api = this.linearAgent;
     if (!api || !wi.source.sessionId) return;
+    // A session (ADR-021) shows the agent's own work, not Kiln's stages; only a block is worth saying.
+    if (this.k.workflow.isSession(wi) && to !== "blocked") return;
     // A blocked task says why; the state name alone tells the person nothing.
     const body = to === "blocked" ? `Blocked: ${wi.blockedReason ?? "waiting for a person"}` : `${HOME_STAGE[STAGE_OF_STATE[to] ?? ""] ?? to}: ${wi.title}`;
     await api.activity(wi.source.sessionId, { type: "thought", body }).catch(() => {});
   }
 
   /** Each run's work, streamed into the Linear session its work item came from. */
-  private readonly runActivity = new LinearActivityStream(async (runId, activity) => {
-    const sessionId = this.sessionOfRun(runId);
-    if (sessionId) await this.linearAgent?.activity(sessionId, activity);
-  });
+  private readonly runActivity = new LinearActivityStream(
+    async (runId, activity) => {
+      const sessionId = this.sessionOfRun(runId);
+      if (sessionId) await this.linearAgent?.activity(sessionId, activity);
+    },
+    // A session turn's last message is its answer: the workflow posts it as the response.
+    (runId) => this.k.runs.get(runId)?.stage === "session",
+  );
   /** Posts per session, chained so Linear shows them in the order the run produced them. */
   private readonly sessionQueues = new Map<string, Promise<void>>();
 

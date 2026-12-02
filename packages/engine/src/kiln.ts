@@ -87,6 +87,8 @@ export interface WorkspaceProvider {
 
 export type KilnOptions = {
   workspaces?: WorkspaceProvider;
+  /** How long a session's sandbox is kept without a turn before it is destroyed (ADR-021). Default 24 hours. */
+  sessionIdleMs?: number;
   /** Studio Apps' definitions, for App runs (ADR-012). */
   apps?: AppRunHost;
   forge: Forge;

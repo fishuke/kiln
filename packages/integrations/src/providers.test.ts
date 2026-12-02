@@ -323,6 +323,15 @@ describe("linear", () => {
     expect(normalizeLinearEvents({ type: "AgentSessionEvent", action: "created", agentSession: { id: "as1", issue } })[0]).toMatchObject({ event: "agent_session_created", data: { sessionId: "as1" } });
     expect(normalizeLinearEvents({ type: "Issue", action: "create", data: issue, actor: { id: "app-user" } }, "d", { appUserId: "app-user" })[0]!.data.authorIsSelf).toBe(true);
   });
+  it("gives a session the request as its body, then Linear's prompt context, then the description", () => {
+    const issue = { id: "i1", identifier: "ENG-1", title: "Bug", description: "The issue text", branchName: "eng-1-bug" };
+    const created = (extra: Record<string, unknown>) =>
+      normalizeLinearEvents({ type: "AgentSessionEvent", action: "created", agentSession: { id: "as1", issue, ...extra }, ...("promptContext" in extra ? { promptContext: extra.promptContext } : {}) })[0]!.data;
+    expect(created({ comment: { body: "@kiln fix the login" } }).body).toBe("@kiln fix the login\n\nThe issue text");
+    expect(created({ promptContext: "<issue>Bug</issue>" }).body).toBe("<issue>Bug</issue>");
+    expect(created({}).body).toBe("The issue text");
+    expect(created({}).branchName).toBe("eng-1-bug");
+  });
   it("says who sent each event by id, email and name", () => {
     const session = { id: "as1", issue: { id: "i1", teamId: "t1" }, creator: { id: "u1", name: "Ann", email: "ann@acme.test" } };
     expect(normalizeLinearEvents({ type: "AgentSessionEvent", action: "created", agentSession: session, actor: { id: "u1", name: "Ann", email: "ann@acme.test" } })[0]!.data.user_keys).toEqual(["u1", "ann@acme.test", "Ann"]);

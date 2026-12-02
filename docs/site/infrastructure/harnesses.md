@@ -41,6 +41,10 @@ The harness program must be installed in the runner's image. Pin its version in 
 
 Kiln drives Claude Code with the [Claude Agent SDK](https://code.claude.com/docs/en/agent-sdk/overview). The SDK runs in Kiln (the API or the worker), and the `claude` binary it talks to runs inside the run's sandbox with the run's environment only, so sandboxes, the egress allowlist and workers behave as for the other harnesses. The SDK sends the instructions and steering messages over the session's input. Its version is pinned to the release paired with the Claude Code version in the runner image (SDK `0.3.290` with Claude Code `2.1.290`), so bump both together. See [ADR-009](https://github.com/fishuke/kiln/blob/main/docs/adr/0009-claude-agent-sdk.md).
 
+Claude Code reports its session id when a run starts. A later run in the same sandbox can pass it to resume the same conversation, as Linear session work items do between turns.
+
+A run that can ask its agent's questions (a Linear session) starts Claude Code with `--permission-prompt-tool stdio` instead of `--permission-mode bypassPermissions`. Kiln then allows every tool through the SDK's permission callback, except Claude's `AskUserQuestion`: that question goes to a person, and the answer goes back to Claude as the tool's result. The other harnesses have neither.
+
 ## Credentials
 
 Kiln passes model credentials to the harness as environment variables of the run, read from Kiln's secrets. You bring your own keys. Set them with `harness.auth`:

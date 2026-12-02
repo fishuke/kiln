@@ -102,6 +102,26 @@ export function normalizeLinear(payload: Payload, deliveryId?: string, options?:
 /** `options` on an elicitation asks with Linear's select signal: the person picks one, and the pick comes back as their reply. */
 export type AgentActivity = { type: "thought" | "action" | "response" | "elicitation" | "error"; body: string; action?: string; parameter?: string; result?: string; options?: string[] };
 
+export type LinearComment = { id: string; parentId?: string; author: string; createdAt: string; body: string };
+
+/** An issue as the agent of a session sees it: its fields, assignee and every comment. */
+export type LinearIssueContext = {
+  id: string;
+  identifier: string;
+  title: string;
+  description: string;
+  url: string;
+  state: string;
+  priority?: number;
+  branchName?: string;
+  labels: string[];
+  assignee?: { name: string; url?: string; gitHubUserId?: string };
+  comments: LinearComment[];
+};
+
+/** Files on Linear's upload host need the token; nothing else gets it. */
+export const isLinearUpload = (url: string) => /^https:\/\/uploads\.linear\.app\//.test(url);
+
 export interface LinearAgentApi {
   /** Post progress into a session (thought / action / response / elicitation / error). */
   activity(sessionId: string, activity: AgentActivity): Promise<void>;
@@ -111,6 +131,10 @@ export interface LinearAgentApi {
   updateState(issueId: string, state: { id?: string; name?: string }): Promise<void>;
   /** Teams, projects, states and users by name, for alias resolution. */
   directory(): Promise<{ teams: Record<string, string>; projects: Record<string, string>; states: Record<string, string>; users: Record<string, string> }>;
+  /** The issue with its assignee and comments. */
+  issueContext(issueId: string): Promise<LinearIssueContext | undefined>;
+  /** A file on Linear's upload host (`uploads.linear.app`); undefined for any other URL. */
+  download(url: string): Promise<{ bytes: Uint8Array; contentType: string } | undefined>;
 }
 
 export class FakeLinearAgentApi implements LinearAgentApi {
@@ -129,6 +153,14 @@ export class FakeLinearAgentApi implements LinearAgentApi {
   }
   async directory() {
     return this.dir;
+  }
+  readonly issues: Record<string, LinearIssueContext> = {};
+  readonly uploads: Record<string, { bytes: Uint8Array; contentType: string }> = {};
+  async issueContext(issueId: string) {
+    return this.issues[issueId];
+  }
+  async download(url: string) {
+    return isLinearUpload(url) ? this.uploads[url] : undefined;
   }
 }
 
@@ -182,6 +214,43 @@ export class HttpLinearAgentApi implements LinearAgentApi {
       projects: Object.fromEntries(r.projects.nodes.map((p) => [p.name, p.id])),
       users: Object.fromEntries(r.users.nodes.flatMap((u) => [[u.name, u.id], [u.email, u.id]])),
     };
+  }
+
+  async issueContext(issueId: string): Promise<LinearIssueContext | undefined> {
+    type User = { displayName?: string; name?: string; url?: string; gitHubUserId?: string } | null;
+    const r = await this.gql<{ issue: Record<string, any> | null }>(
+      `query($id: String!) { issue(id: $id) { id identifier title description url priority branchName state { name } labels { nodes { name } }
+        assignee { displayName name url gitHubUserId }
+        comments(first: 250) { nodes { id body createdAt parent { id } user { displayName name } botActor { name } } } } }`,
+      { id: issueId },
+    );
+    const i = r.issue;
+    if (!i) return undefined;
+    const a = i.assignee as User;
+    const comments = (i.comments?.nodes ?? []) as { id: string; body: string; createdAt: string; parent?: { id: string } | null; user?: User; botActor?: { name?: string } | null }[];
+    return {
+      id: i.id,
+      identifier: i.identifier,
+      title: i.title,
+      description: i.description ?? "",
+      url: i.url,
+      state: i.state?.name ?? "Unknown",
+      priority: i.priority ?? undefined,
+      branchName: i.branchName ?? undefined,
+      labels: (i.labels?.nodes ?? []).map((l: { name: string }) => l.name),
+      ...(a ? { assignee: { name: a.displayName || a.name || "", url: a.url, gitHubUserId: a.gitHubUserId ?? undefined } } : {}),
+      comments: comments
+        .map((c) => ({ id: c.id, parentId: c.parent?.id, author: c.user?.displayName || c.user?.name || c.botActor?.name || "Unknown", createdAt: c.createdAt, body: c.body }))
+        .sort((x, y) => x.createdAt.localeCompare(y.createdAt)),
+    };
+  }
+
+  async download(url: string) {
+    if (!isLinearUpload(url)) return undefined;
+    const auth = this.options.token.startsWith("lin_api_") ? this.options.token : `Bearer ${this.options.token}`;
+    const res = await (this.options.fetch ?? fetch)(url, { headers: { authorization: auth } });
+    if (!res.ok) return undefined;
+    return { bytes: new Uint8Array(await res.arrayBuffer()), contentType: res.headers.get("content-type") ?? "application/octet-stream" };
   }
 }
 

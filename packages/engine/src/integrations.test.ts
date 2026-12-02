@@ -371,6 +371,44 @@ describe("integration hub", () => {
     await kiln.integrations.onPullRequestOpened({ workItemId: started[0]!.id, repo: "acme/web", number: 4, url: "https://forge.test/acme/web/pull/4" });
     expect(linear.links).toEqual([{ issueId: "i1", url: "https://forge.test/acme/web/pull/4", title: "PR #4" }]);
   });
+
+  it("starts a session's work from the request and on Linear's branch for the issue", async () => {
+    const { kiln } = createTestKiln({ adapters: { linearAgent: new FakeLinearAgentApi() } });
+    const data = { issueId: "i1", title: "Do it", body: "@kiln fix the login\n\nThe issue text", text: "@kiln fix the login", branchName: "eng-1-do-it", sessionId: "as1" };
+    const { started } = await kiln.automations.handle(ev("linear", "agent_session_created", data, "ls2"));
+    expect(started[0]!.body).toContain("fix the login");
+    expect(kiln.workflow.get(started[0]!.id)!.branch).toBe("eng-1-do-it");
+  });
+
+  it("answers a Linear prompt on a closed task instead of dropping it", async () => {
+    const linear = new FakeLinearAgentApi();
+    const { kiln } = createTestKiln({ adapters: { linearAgent: linear } });
+    const wi = await kiln.workflow.create({ factory: "webapp", title: "Fix typo", body: "", source: { provider: "linear", issueId: "i1", sessionId: "as1" }, trackerKey: "i1", requester: "a@acme.test" });
+    await kiln.workflow.cancel(wi.id, "a@acme.test");
+    const r = await kiln.automations.handle(ev("linear", "agent_session_prompted", { issueId: "i1", sessionId: "as1", text: "one more thing" }, "lp1"));
+    expect(r.continued).toEqual([wi.id]);
+    expect(linear.activities.at(-1)).toMatchObject({ sessionId: "as1", activity: { type: "response" } });
+    expect(linear.activities.at(-1)!.activity.body).toMatch(/cancelled/);
+  });
+
+  it("tells a new Linear session when no automation takes it", async () => {
+    const linear = new FakeLinearAgentApi();
+    const tree = sampleTree({ "automations/linear/automation.md": "---\ntriggers:\n  - provider: linear\n    event: agent_session_created\n    filter: { keywords: [never-matches] }\n---\n" });
+    const { kiln } = createTestKiln({ tree, adapters: { linearAgent: linear } });
+    const r = await kiln.automations.handle(ev("linear", "agent_session_created", { issueId: "i1", title: "Do it", sessionId: "as2" }, "ls3"));
+    expect(r.started).toEqual([]);
+    expect(linear.activities).toHaveLength(1);
+    expect(linear.activities[0]).toMatchObject({ sessionId: "as2", activity: { type: "response" } });
+    expect(linear.activities[0]!.activity.body).toMatch(/no Kiln automation/i);
+  });
+
+  it("posts why a Linear task is blocked, not the raw state", async () => {
+    const linear = new FakeLinearAgentApi();
+    const { kiln } = createTestKiln({ adapters: { linearAgent: linear } });
+    const wi = await kiln.workflow.create({ factory: "webapp", title: "Fix typo", body: "", source: { provider: "linear", issueId: "i1", sessionId: "as1" }, trackerKey: "i1", requester: "a@acme.test" });
+    await kiln.integrations.onStageChanged({ ...wi, blockedReason: "the build failed twice" }, "blocked");
+    expect(linear.activities.at(-1)!.activity).toEqual({ type: "thought", body: "Blocked: the build failed twice" });
+  });
 });
 
 describe("automation templates", () => {

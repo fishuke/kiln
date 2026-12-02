@@ -1,0 +1,42 @@
+# ADR-021: Linear session runner: one agent session per issue
+
+Status: Proposed · Date: 2026-12-02 · Amends [ADR-009](0009-claude-agent-sdk.md) and [ADR-011](0011-agent-foreman.md) for session work items
+
+## Context
+
+Kiln replaces Atlas (our Cyrus fork) as the Linear agent. Atlas treats a Linear agent session as one long-lived Claude Code session in one workspace that stays on disk:
+
+- it starts on the issue right away,
+- a reply resumes the same session with its memory,
+- a comment while it runs is fed into the agent,
+- Claude's `AskUserQuestion` becomes a Linear select and the agent waits for the answer,
+- "stop" interrupts the agent.
+
+Kiln treats the same issue as a work item that moves through stages (triage, spec, approval, build, verify, hand-off). Each stage is a fresh sandbox and a fresh Claude session, briefed by the foreman. A typical issue takes two to four runs and a spec approval before any code is written, and a follow-up starts cold from a text summary. Users who switch from Atlas see a slower, forgetful agent that asks more.
+
+## Decision
+
+An automation can start **session** work items (`session: true` in its frontmatter). A session work item is one agent working in one sandbox for the life of the task. It skips the foreman, triage, spec, verify, preview and review stages.
+
+- **Turns.** Each request is a turn: a run of the automation's agent. The first turn is the session's request. Each later turn is one reply from the person. A reply while a turn runs is fed into the running agent (steering). A reply while no turn runs starts the next turn.
+- **One sandbox per session.** The sandbox outlives its runs. It is lent to each turn and kept between turns, like a Studio chat's workspace (`WorkspaceProvider`). It is destroyed when the task closes or after the factory's idle limit.
+- **Claude session resume.** The harness reports Claude's session id. A later turn in the same sandbox passes it as `resume`, so the agent keeps its memory. When the sandbox is gone (restart, idle limit), the turn starts a new sandbox and a new Claude session with the conversation so far.
+- **Questions.** The harness answers Claude's `AskUserQuestion` through `canUseTool`: Kiln opens a question gate, posts it to the session (with Linear's select when it has options), waits, and returns the answer to the agent as the tool result. The agent keeps its turn while it waits. A session agent does not get the Kiln MCP `ask_user` tool.
+- **After each turn.** Kiln pushes the branch, opens or updates a draft pull request, attaches it to the issue and posts the agent's last message as the session's response. The task waits in `handed_off` for a reply, a merge or a close.
+- **Stop and close.** "stop" (or Linear's stop signal) interrupts the running turn. The issue being unassigned, moved to a completed or canceled state, or deleted cancels the task and destroys the sandbox.
+- **Prompt.** A session turn gets the issue as the agent sees it in Atlas: the issue fields, every comment thread, attachments downloaded into the sandbox, the repositories it works in and the base branch.
+
+Everything else Kiln enforces stays the same:
+
+- runs are in sandboxes (ADR-017),
+- the command guard and egress rules come from the factory (ADR-016, ADR-018),
+- budgets apply,
+- agents never merge or approve (ADR-008).
+
+## Consequences
+
+- ADR-011's foreman does not run for session work items; foreman factories are unchanged.
+- ADR-009's "permission callbacks for later work (#3)" is this ADR's question path.
+- A sandbox that stays alive costs memory while a session waits. The factory's idle limit (default 24 hours) bounds it. After the limit, the next reply starts cold from the conversation so far, as follow-ups do today.
+- Kiln keeps Claude session files only inside the sandbox. Losing the sandbox loses the memory, not the work: the branch is pushed after every turn.
+- A session factory still uses Kiln's audit, redaction, cost tracking and merge gate.

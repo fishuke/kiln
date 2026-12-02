@@ -1,6 +1,6 @@
 import { EventEmitter } from "node:events";
 import { Readable, Writable } from "node:stream";
-import { query, type Options, type SDKMessage, type SDKUserMessage, type SpawnedProcess } from "@anthropic-ai/claude-agent-sdk";
+import { query, type CanUseTool, type Options, type SDKMessage, type SDKUserMessage, type SpawnedProcess } from "@anthropic-ai/claude-agent-sdk";
 import type { HarnessType } from "@kiln/schema";
 import type { ExecResult, Proc, Sandbox } from "@kiln/sandbox";
 
@@ -11,6 +11,8 @@ export type HarnessEvent =
   | { type: "tool_call"; name: string; input?: unknown }
   | { type: "tool_result"; name?: string; output?: string; isError?: boolean }
   | { type: "steer"; text: string }
+  /** The harness's own session id, to resume the same conversation in a later run in the same sandbox. */
+  | { type: "session"; id: string }
   /** The session's running total in USD so far (not an increment); sent as the harness learns it, at the latest when the session ends. */
   | { type: "cost"; usd: number }
   /** Subscription usage (a Claude token or a ChatGPT login): share of each window used, 0..1. */
@@ -20,6 +22,14 @@ export type HarnessEvent =
 export type UsageWindow = { utilization: number; resetsAt?: string };
 
 export type HarnessResult = { outcome: "succeeded" | "failed" | "cancelled"; summary: string; costUsd: number; turns: number };
+
+/** What Claude's AskUserQuestion tool asks: one or more questions, each with options. */
+export type AgentQuestionInput = {
+  questions: { question: string; header?: string; multiSelect?: boolean; options: { label: string; description?: string }[] }[];
+};
+
+/** A person's answers by question text, or why there is no answer (the agent is told and carries on). */
+export type AgentQuestionAnswer = { answers: Record<string, string> } | { denied: string };
 
 /** An MCP server for the agent: streamable HTTP (url) or a stdio command. */
 export type McpServerConfig =
@@ -37,6 +47,13 @@ export type StartOptions = {
   env?: Record<string, string>;
   /** When set, the harness's own shell tool calls are checked against this URL before running. */
   guardUrl?: string;
+  /** Continue this harness session (from a `session` event) instead of starting a new conversation. Claude Code only. */
+  resume?: string;
+  /**
+   * Answers the agent's own questions (Claude's AskUserQuestion). The agent waits for the answer; `signal` aborts when
+   * the run stops. Claude Code only; without it the agent has no way to ask.
+   */
+  onQuestion?: (input: AgentQuestionInput, signal: AbortSignal) => Promise<AgentQuestionAnswer>;
 };
 
 export interface HarnessSession {
@@ -318,8 +335,11 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
       // Without it the SDK starts from the host's environment; the sandbox gets the run's variables only.
       env: { ...opts.env },
       systemPrompt: { type: "preset", preset: "claude_code", append: opts.instructions },
-      permissionMode: "bypassPermissions",
-      allowDangerouslySkipPermissions: true,
+      // With a question callback Claude asks Kiln about each tool: every tool is allowed, and AskUserQuestion goes to a person.
+      ...(opts.onQuestion
+        ? { permissionMode: "default" as const, canUseTool: answerQuestions(opts.onQuestion) }
+        : { permissionMode: "bypassPermissions" as const, allowDangerouslySkipPermissions: true }),
+      ...(opts.resume ? { resume: opts.resume } : {}),
       abortController: session.abort,
       extraArgs,
       ...(settings ? { settings } : {}),
@@ -458,7 +478,8 @@ class ClaudeSdkSession implements HarnessSession {
   }
 
   private handle(msg: SDKMessage) {
-    if (msg.type === "assistant") {
+    if (msg.type === "system" && msg.subtype === "init" && msg.session_id) this.emit({ type: "session", id: msg.session_id });
+    else if (msg.type === "assistant") {
       this.turns++;
       const now = Date.now();
       for (const c of msg.message.content) {
@@ -507,6 +528,22 @@ class ClaudeSdkSession implements HarnessSession {
     this.cancelled = true;
     this.abort.abort();
   }
+}
+
+/** Claude's permission callback: allow every tool; send AskUserQuestion to a person and hand Claude the answers. */
+export function answerQuestions(onQuestion: NonNullable<StartOptions["onQuestion"]>): CanUseTool {
+  return async (toolName, input, { signal }) => {
+    if (toolName !== "AskUserQuestion") return { behavior: "allow", updatedInput: input };
+    const asked = input as AgentQuestionInput;
+    if (!Array.isArray(asked.questions) || !asked.questions.length) return { behavior: "deny", message: "AskUserQuestion needs a questions array." };
+    try {
+      const answer = await onQuestion({ questions: asked.questions }, signal);
+      if ("denied" in answer) return { behavior: "deny", message: answer.denied };
+      return { behavior: "allow", updatedInput: { questions: asked.questions, answers: answer.answers } };
+    } catch (err) {
+      return { behavior: "deny", message: `The question could not be asked: ${err instanceof Error ? err.message : String(err)}` };
+    }
+  };
 }
 
 type RateLimitInfo = { status?: string; unifiedWindows?: Record<string, { utilization?: number; resetsAt?: number }> };

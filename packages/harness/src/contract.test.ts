@@ -28,15 +28,20 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Emulates each CLI's wire format closely enough to exercise the adapters' parsing and steering. */
 const emulators: Record<string, Emulator> = {
-  claude: async (_args, io) => {
+  claude: async (args, io) => {
     // The Agent SDK talks to the CLI over stdin/stdout: control requests (initialize first) get control responses.
     const lines = io.stdin[Symbol.asyncIterator]();
+    const answers = new Map<string, (response: unknown) => void>();
     const it = {
       async next(): Promise<IteratorResult<string>> {
         for (;;) {
           const r = await lines.next();
           if (r.done) return r;
           const msg = JSON.parse(r.value);
+          if (msg.type === "control_response") {
+            answers.get(msg.response.request_id)?.(msg.response.response);
+            continue;
+          }
           if (msg.type !== "control_request") return r;
           const response =
             msg.request.subtype === "initialize"
@@ -49,6 +54,25 @@ const emulators: Record<string, Emulator> = {
     const prompt = await it.next();
     if (prompt.done) return io.end(0);
     const first = JSON.parse(prompt.value);
+    const resumed = args.find((a) => a.startsWith("--resume="))?.slice("--resume=".length);
+    io.out({ type: "system", subtype: "init", session_id: resumed ?? "claude-session-1" });
+    if (resumed) {
+      io.out({ type: "assistant", message: { content: [{ type: "text", text: `resumed ${resumed}: ${first.message.content[0].text}` }] } });
+      io.out({ type: "result", subtype: "success", result: "done", total_cost_usd: 0.01 });
+      return io.end(0);
+    }
+    if (String(first.message.content[0].text).startsWith("ask:")) {
+      // Claude Code asks the SDK whether it may use AskUserQuestion, then answers with what came back.
+      const questions = [{ question: "Which color?", header: "Color", multiSelect: false, options: [{ label: "Blue", description: "" }, { label: "Green", description: "" }] }];
+      const reply = new Promise<any>((res) => answers.set("perm-1", res));
+      io.out({ type: "control_request", request_id: "perm-1", request: { subtype: "can_use_tool", tool_name: "AskUserQuestion", input: { questions }, tool_use_id: "tu1" } });
+      const pending = it.next();
+      const response = await reply;
+      io.out({ type: "assistant", message: { content: [{ type: "text", text: `answer: ${JSON.stringify(response)}` }] } });
+      io.out({ type: "result", subtype: "success", result: "done", total_cost_usd: 0.01 });
+      void pending;
+      return io.end(0);
+    }
     if (io.fail) {
       io.out({ type: "result", subtype: "error_during_execution", is_error: true, result: "boom", total_cost_usd: 0.01 });
       return io.end(0);
@@ -357,6 +381,42 @@ describe("claude code through the agent sdk", () => {
     await session.stop();
     await collect(session.events);
     expect((await session.result).outcome).toBe("cancelled");
+  });
+});
+
+describe("claude code sessions and questions", () => {
+  it("reports Claude's session id and resumes a session", async () => {
+    const { sandbox, spawned } = scriptedSandbox();
+    const first = await collect((await new ClaudeCodeAdapter().start({ ...base, sandbox })).events);
+    expect(first).toContainEqual({ type: "session", id: "claude-session-1" });
+    const resumed = await new ClaudeCodeAdapter().start({ ...base, sandbox, prompt: "and the footer", resume: "claude-session-1" });
+    const events = await collect(resumed.events);
+    expect(spawned[1]).toContain("--resume=claude-session-1");
+    expect(events).toContainEqual({ type: "message", text: "resumed claude-session-1: and the footer" });
+  });
+
+  it("asks AskUserQuestion through the callback and gives Claude the answer", async () => {
+    const { sandbox, spawned } = scriptedSandbox();
+    const asked: unknown[] = [];
+    const session = await new ClaudeCodeAdapter().start({
+      ...base,
+      sandbox,
+      prompt: "ask: pick a color",
+      onQuestion: async (q) => {
+        asked.push(q);
+        return { answers: { "Which color?": "Green" } };
+      },
+    });
+    const events = await collect(session.events);
+    expect(asked).toEqual([{ questions: [{ question: "Which color?", header: "Color", multiSelect: false, options: [{ label: "Blue", description: "" }, { label: "Green", description: "" }] }] }]);
+    const answer = events.find((e) => e.type === "message" && e.text.startsWith("answer:"));
+    expect(answer?.type === "message" && JSON.parse(answer.text.slice("answer: ".length))).toMatchObject({
+      behavior: "allow",
+      updatedInput: { answers: { "Which color?": "Green" } },
+    });
+    // With a question callback the CLI asks Kiln about tools instead of skipping permissions; Kiln allows every other tool.
+    expect(spawned[0]).toEqual(expect.arrayContaining(["--permission-prompt-tool", "stdio"]));
+    expect(spawned[0]).not.toContain("bypassPermissions");
   });
 });
 

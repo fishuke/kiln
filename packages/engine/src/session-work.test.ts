@@ -1,5 +1,5 @@
 import { FakeHarness, type FakeScript } from "@kiln/harness";
-import { FakeLinearAgentApi, type IncomingEvent } from "@kiln/integrations";
+import { FakeForge, FakeLinearAgentApi, type IncomingEvent } from "@kiln/integrations";
 import { describe, expect, it } from "vitest";
 import { createTestKiln, sampleTree, waitFor } from "./testing";
 
@@ -14,7 +14,9 @@ const SESSION =
 function sessionKiln(script: FakeScript) {
   const harness = new FakeHarness(script);
   const linear = new FakeLinearAgentApi();
+  const forge = new FakeForge();
   const { kiln } = createTestKiln({
+    forge,
     preview: false,
     harness: () => harness,
     adapters: { linearAgent: linear },
@@ -44,7 +46,7 @@ function sessionKiln(script: FakeScript) {
         `p-${Math.random()}`,
       ),
     );
-  return { kiln, harness, linear, start, say };
+  return { kiln, harness, linear, forge, start, say };
 }
 
 /** A turn that changes a file, so Kiln has a branch to push. */
@@ -186,6 +188,16 @@ describe("session work items (ADR-021)", () => {
     await waitFor(kiln, wi.id, ["handed_off"]);
     expect(harness.started[1]!.prompt).toMatch(/<new_comment_to_address>[\s\S]*and the footer/);
     expect(harness.started[1]!.prompt).toContain("Only on Safari.");
+  });
+
+  it("works in the repository the issue's tag names, from the tag's base branch", async () => {
+    const { kiln, linear, forge, start } = sessionKiln(edit);
+    linear.issues.i1 = { id: "i1", identifier: "ENG-8", title: "Fix login", description: "[repo=web#main] it breaks", url: "", state: "Todo", labels: [], comments: [] };
+    const wi = await start();
+    const done = await waitFor(kiln, wi.id, ["handed_off"]);
+    expect(done.repos).toEqual([{ repo: "acme/web", base: "main", role: "changed" }]);
+    expect(kiln.auditLog().find((a) => a.action === "work_item.routed")?.details).toMatchObject({ method: "description-tag" });
+    expect(forge.pulls[0]).toMatchObject({ repo: "acme/web", base: "main", draft: true });
   });
 
   it("starts cold with the conversation so far when the sandbox is gone", async () => {

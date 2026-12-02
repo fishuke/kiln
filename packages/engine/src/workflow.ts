@@ -13,6 +13,7 @@ import { changedRepos, joinChangeSet, migrateWorkItem, prFor, setRepos, upsertPr
 import { fileUrl } from "./media";
 import { reportedPullRequest } from "./runs";
 import { SESSION_INSTRUCTIONS, sessionPrompt, uploadUrls } from "./session-prompt";
+import { routeSession } from "./session-routing";
 import { C, newId, type ForemanEvent, type Attachment, type ExecutionOverrides, type Gate, type Run, type RunMode, type Source, type WorkItem, type WorkItemState } from "./types";
 
 export type StageKind = "triage" | "spec" | "build" | "verify" | "review" | "preview" | "handoff" | "custom" | "blueprint";
@@ -1058,6 +1059,8 @@ export class Workflow {
   /** Whether a work item may change several repositories (ADR-020): the factory has a stack, or opts in. */
   private changeSets(wi: Item): boolean {
     const r = this.resolved(wi);
+    // A session (ADR-021) works in every repository its routing picked.
+    if (this.isSession(wi) && (wi.repos?.length ?? 0) > 1) return true;
     return r.factory.repositories.length > 1 && (r.factory.change_sets === true || Boolean(r.parsed.stack));
   }
 
@@ -1313,7 +1316,8 @@ export class Workflow {
       return pr;
     }
     try {
-      const pr = await this.forgeOf(repo).openPullRequest({ repo, head: branch, title: title ?? wi.title, body, labels: [`factory:${alias}`], draft });
+      const base = wi.repos?.find((r) => r.repo.toLowerCase() === key.toLowerCase())?.base;
+      const pr = await this.forgeOf(repo).openPullRequest({ repo, head: branch, ...(base ? { base } : {}), title: title ?? wi.title, body, labels: [`factory:${alias}`], draft });
       const d = (wi.prs ?? []).length ? undefined : wi.pendingDiff;
       upsertPr(wi, { repo: pr.repo, number: pr.number, url: pr.url, openedAt: this.k.clock.now().toISOString(), ...(d ? { additions: d.additions, deletions: d.deletions, changedFiles: d.files, commits: 1 } : {}) });
       if (d) delete wi.pendingDiff;
@@ -1578,9 +1582,20 @@ export class Workflow {
     const issueId = wi.source.provider === "linear" ? wi.source.issueId : undefined;
     const issue = api && issueId ? await api.issueContext(issueId).catch(() => undefined) : undefined;
     if (!issue) return { prompt: fallback, attachments: [] };
-    const repos = (this.changeSets(wi) && wi.repos?.length ? wi.repos.map((r) => r.repo) : [`${this.repoOf(wi).owner}/${this.repoOf(wi).name}`]).map((name) => ({ name, baseBranch: "the repository's default branch" }));
+    // The first turn picks the repositories in Cyrus's order; later turns keep them.
+    let unclear = false;
+    if (!wi.repos?.length) {
+      const all = this.resolved(wi).factory.repositories;
+      const routing = routeSession(issue, all.map((r) => ({ key: `${r.owner}/${r.name}`, name: r.name, routing: r.routing })));
+      unclear = routing.method === "unclear";
+      if (unclear) setRepos(wi, all.filter((r) => !r.deferred).map((r) => ({ repo: `${r.owner}/${r.name}`, role: "context" as const })));
+      else setRepos(wi, routing.repos.map((r) => ({ repo: r.key, ...(r.base ? { base: r.base } : {}), role: "changed" as const })));
+      this.save(wi);
+      this.k.audit("kiln", "work_item.routed", wi.id, { method: routing.method, repos: wi.repos?.map((r) => r.repo) });
+    }
+    const repos = (wi.repos ?? []).map((r) => ({ name: r.repo, baseBranch: r.base ?? "the repository's default branch" }));
     const texts = [issue.description, ...issue.comments.map((c) => c.body), newComment?.text ?? ""];
-    return { prompt: sessionPrompt({ issue, repositories: repos, newComment }), attachments: await this.linearUploads(wi, texts) };
+    return { prompt: sessionPrompt({ issue, repositories: repos, newComment, askRepository: unclear }), attachments: await this.linearUploads(wi, texts) };
   }
 
   /** Files on Linear's upload host that `texts` link to, stored as the turn's attachments (at most 20). */

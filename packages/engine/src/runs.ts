@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { BUILTIN_DECISIONS, guardCommand, runDecision, type GuardVerdict } from "@kiln/decide";
 import type { DefinitionTree, ResolvedAgent, ResolvedFactory } from "@kiln/definitions";
-import type { HarnessSession } from "@kiln/harness";
+import type { AgentQuestionAnswer, AgentQuestionInput, HarnessSession } from "@kiln/harness";
 import { repoKey, type RepoRef } from "@kiln/integrations";
 import { hashDir, settleVerdict, withGuard, type RegistryAuth, type Sandbox, type SandboxProvider, type SandboxRunner, type SnapshotRef } from "@kiln/sandbox";
 import type { HarnessType, Runner } from "@kiln/schema";
@@ -26,6 +26,7 @@ import {
   type Artifact,
   type Attachment,
   type ExecutionOverrides,
+  type Gate,
   type Run,
   type RunEvent,
   type RunKind,
@@ -94,7 +95,19 @@ export type ExecuteInput = {
   workItemBudgetUsd?: number;
   /** The user who triggered the run (defaults to the work item's requester when they have an account). */
   triggeredBy?: string;
+  /**
+   * A session's turn (ADR-021): the sandbox outlives the run, kept under `key` for the session's next turn, and a turn in
+   * a kept sandbox resumes the harness session `resume`. A turn without a kept sandbox starts a new one and does not resume.
+   */
+  session?: { key: string; resume?: string };
+  /** The agent's own questions (Claude's AskUserQuestion) go to the work item's requester as question gates. */
+  ask?: boolean;
 };
+
+/** How long a run waits for a person to answer its agent's question. */
+const QUESTION_WAIT_MS = 7 * 24 * 60 * 60_000;
+/** A session's sandbox is destroyed after this long without a turn (KilnOptions.sessionIdleMs). */
+const SESSION_IDLE_MS = 24 * 60 * 60_000;
 
 /** Replace known secret values in run output. */
 export function redact(text: string, values: string[]): string {
@@ -246,6 +259,10 @@ export class RunService {
   /** The pooled credential each live run was given; its usage and outcome are recorded on exactly that one. */
   private readonly pooled = new Map<string, PoolCredential>();
 
+  /** Sandboxes kept between a session's turns, by session key (ADR-021). */
+  private readonly kept = new Map<string, { sandbox: Sandbox; cwd: string | undefined; timer: ReturnType<typeof setTimeout> }>();
+  /** Runs that are a session's turn: their sandbox is kept, not destroyed. */
+  private readonly sessionTurns = new Map<string, { key: string; cwd: string | undefined }>();
   constructor(private readonly k: Kiln) {}
 
   get(id: string) {
@@ -736,7 +753,11 @@ export class RunService {
         // A run given up on after a stop never returned its sandbox: the map still has it.
         const own = sandbox ?? this.sandboxes.get(run.id);
         this.sandboxes.delete(run.id);
-        await own?.destroy().catch(() => {});
+        const turn = this.sessionTurns.get(run.id);
+        this.sessionTurns.delete(run.id);
+        // A session's turn leaves its sandbox for the next turn.
+        if (turn && own) this.keepSession(turn.key, own, turn.cwd);
+        else await own?.destroy().catch(() => {});
       }
       this.k.stopping.delete(run.id);
       this.save(run);
@@ -856,7 +877,9 @@ export class RunService {
       return verdict;
     };
     const provided = await this.k.options.workspaces?.acquire(run, run.parentRunId ? this.get(run.parentRunId) : undefined);
-    if (provided) {
+    const kept = !provided && input.session ? this.takeSession(input.session.key) : undefined;
+    if (kept) sandbox = kept.sandbox;
+    else if (provided) {
       // Someone else's sandbox: this run's guard still decides its agent's commands.
       sandbox = unguarded ? provided.sandbox : withGuard(provided.sandbox, guard);
       this.borrowed.add(run.id);
@@ -873,18 +896,21 @@ export class RunService {
     }
     // Given up on while the sandbox was starting: the run already ended, so this one goes away now.
     if (limiter.stopped && !provided) {
-      await sandbox.destroy().catch(() => {});
+      if (kept) this.keepSession(input.session!.key, sandbox, kept.cwd);
+      else await sandbox.destroy().catch(() => {});
       throw limiter.stopped;
     }
     this.sandboxes.set(run.id, sandbox);
     this.specs.set(run.id, runner);
-    const cwd = provided ? provided.cwd : (input.workItem?.repos?.length ?? 0) > 1 && repos.length > 1 && !input.repos ? "." : repos[0]?.name;
+    const cwd = provided ? provided.cwd : kept ? kept.cwd : (input.workItem?.repos?.length ?? 0) > 1 && repos.length > 1 && !input.repos ? "." : repos[0]?.name;
+    if (input.session) this.sessionTurns.set(run.id, { key: input.session.key, cwd });
     run.startState.repos = [];
-    if (provided) {
-      const head = await sandbox.exec("git rev-parse HEAD", { cwd: provided.cwd, trusted: true });
-      if (head.code === 0) run.startState.repos.push({ name: provided.cwd, url: "", sha: head.stdout.trim() });
+    // A lent or kept workspace already has its checkout: record where it is, clone nothing.
+    if (provided || kept) {
+      const head = await sandbox.exec("git rev-parse HEAD", { ...(cwd ? { cwd } : {}), trusted: true });
+      if (head.code === 0) run.startState.repos.push({ name: cwd ?? ".", url: "", sha: head.stdout.trim() });
     }
-    for (const r of provided ? [] : repos) {
+    for (const r of provided || kept ? [] : repos) {
       const dir = r.name;
       const sh = (cmd: string) => sandbox!.exec(cmd, { cwd: dir, trusted: true });
       // One script per step, not one exec per command: each exec is a process (or a `docker exec`).
@@ -931,6 +957,9 @@ export class RunService {
       mcpServers: agentEnv.mcpServers,
       guardUrl: this.kilnUrl && !unguarded ? `${this.kilnUrl}/api/v1/guard` : undefined,
       env: { ...agentEnv.env, ...this.runEnv(run, input, agent.agentType, token) },
+      // Only a kept sandbox still has the harness's session files to resume from.
+      ...(kept && input.session?.resume ? { resume: input.session.resume } : {}),
+      ...(input.ask ? { onQuestion: (q: AgentQuestionInput, signal: AbortSignal) => this.askPerson(run, q, signal) } : {}),
     });
     // A limit was reached while the sandbox was being prepared.
     if (limiter.stopped) {
@@ -958,6 +987,10 @@ export class RunService {
       else if (e.type === "tool_call") this.record(run, "tool_call", e.name, e.input);
       else if (e.type === "tool_result") this.record(run, "tool_result", e.output?.slice(0, 4000), { isError: e.isError });
       else if (e.type === "steer") this.record(run, "steer", e.text);
+      else if (e.type === "session") {
+        run.harnessSessionId = e.id;
+        this.save(run);
+      }
       else if (e.type === "error") this.record(run, "error", e.text);
       else if (e.type === "rate_limit" && pooled) this.k.credentialPool.recordUsage(pooled, e);
     }
@@ -1439,6 +1472,57 @@ export class RunService {
   }
 
   /** Live steering from the run page, a Slack thread or MCP. */
+  /** Take a session's kept sandbox for a turn; undefined when there is none (never kept, released, or idle too long). */
+  private takeSession(key: string) {
+    const kept = this.kept.get(key);
+    if (!kept) return undefined;
+    clearTimeout(kept.timer);
+    this.kept.delete(key);
+    return kept;
+  }
+
+  private keepSession(key: string, sandbox: Sandbox, cwd: string | undefined) {
+    const old = this.kept.get(key);
+    if (old && old.sandbox !== sandbox) {
+      clearTimeout(old.timer);
+      void old.sandbox.destroy().catch(() => {});
+    }
+    const timer = setTimeout(() => void this.releaseSession(key), this.k.options.sessionIdleMs ?? SESSION_IDLE_MS);
+    timer.unref?.();
+    this.kept.set(key, { sandbox, cwd, timer });
+  }
+
+  /** The session is over (its task closed): destroy its kept sandbox. */
+  async releaseSession(key: string) {
+    const kept = this.takeSession(key);
+    await kept?.sandbox.destroy().catch(() => {});
+  }
+
+  /** The agent's question to the work item's requester, as a question gate; the run waits for the answer. */
+  private async askPerson(run: Run, input: AgentQuestionInput, signal: AbortSignal): Promise<AgentQuestionAnswer> {
+    if (input.questions.length !== 1) return { denied: "Ask one question at a time." };
+    const wi = run.workItemId ? this.k.workflow.get(run.workItemId) : undefined;
+    if (!wi) return { denied: "There is nobody to ask in this run. Decide yourself and say what you assumed." };
+    const q = input.questions[0]!;
+    const gate = await this.k.gates.open({
+      workItem: wi,
+      kind: "question",
+      name: `question-${run.id}`,
+      title: q.question,
+      question: q.options.map((o) => `- ${o.label}${o.description ? `: ${o.description}` : ""}`).join("\n"),
+      runId: run.id,
+      questions: [{ id: "q1", question: q.question, type: q.multiSelect ? "multi_select" : "single_select", options: q.options.map((o) => o.label) }],
+    });
+    this.record(run, "question", q.question);
+    const decided = await new Promise<Gate | undefined>((resolve) => {
+      signal.addEventListener("abort", () => resolve(undefined), { once: true });
+      void this.k.gates.wait(gate.id, QUESTION_WAIT_MS).then(resolve);
+    });
+    if (!decided || decided.state === "open") return { denied: "Nobody answered the question. Decide yourself and say what you assumed." };
+    if (decided.state === "rejected") return { denied: `${decided.decidedBy ?? "The person"} declined to answer${decided.answer ? `: ${decided.answer}` : "."}` };
+    return { answers: { [q.question]: decided.answer ?? "" } };
+  }
+
   async steer(runId: string, text: string, by: string) {
     const session = this.sessions.get(runId);
     const remote = this.remotes.get(runId);

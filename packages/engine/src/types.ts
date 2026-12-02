@@ -239,6 +239,8 @@ export type Run = {
   retryOf?: string;
   /** A follow-up continued this finished run in a new run. */
   continuationOf?: string;
+  /** The harness's own session id (Claude Code's), for a later turn of the same session to resume (ADR-021). */
+  harnessSessionId?: string;
   idleTimeoutMinutes?: number;
   /** Link access for other signed-in people. */
   sharing?: { publicAccess: "VIEWER" | "EDITOR" | null };

@@ -17,6 +17,8 @@ function issueFields(i: Payload) {
     title: i.title,
     body: (i.description ?? "") as string,
     url: i.url,
+    /** The git branch Linear names for the issue; a pull request on it links back to the issue. */
+    branchName: i.branchName as string | undefined,
     team_ids: uniq([i.teamId ?? i.team?.id]),
     team_names: uniq([i.team?.name, i.team?.key]),
     project_ids: uniq([i.projectId ?? i.project?.id]),
@@ -78,7 +80,12 @@ export function normalizeLinearEvents(payload: Payload, deliveryId?: string, opt
     const s = payload.agentSession ?? {};
     const issue = s.issue ?? {};
     const fields = { ...issueFields(issue), sessionId: s.id, creator_ids: uniq([s.creatorId ?? s.creator?.id]), ...who(actor, s.creator ?? { id: s.creatorId }) };
-    if (payload.action === "created") return [ev("agent_session_created", { ...fields, text: s.comment?.body ?? payload.promptContext, authorIsSelf: false, authorIsBot: false })];
+    if (payload.action === "created") {
+      // What the person asked: the comment that started the session (then the issue), else the context Linear prepared.
+      const comment = s.comment?.body as string | undefined;
+      const body = comment ? [comment, issue.description].filter(Boolean).join("\n\n") : (payload.promptContext ?? issue.description ?? "");
+      return [ev("agent_session_created", { ...fields, body, text: comment ?? payload.promptContext, authorIsSelf: false, authorIsBot: false })];
+    }
     if (payload.action === "prompted") return [ev("agent_session_prompted", { ...fields, text: payload.agentActivity?.content?.body ?? payload.agentActivity?.body, authorIsSelf: false, authorIsBot: false })];
   }
   return [];

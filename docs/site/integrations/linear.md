@@ -60,16 +60,18 @@ Listening to both `agent_session_created` and `comment_created` can start two ru
 
 ## Agent sessions
 
+A session's work item starts from what the person asked: the comment that started the session followed by the issue description, or Linear's prompt context when there is no comment. Kiln works on Linear's own branch name for the issue, so Linear links the branch and the pull request to the issue.
+
 When work starts from a session, Kiln keeps the session up to date:
 
-- a thought right after the session is created, and one each time the work moves to another stage,
+- a thought right after the session is created, and one each time the work moves to another stage. A blocked task says why ("Blocked: …"),
 - every agent run's work as it happens: what the agent says and thinks as thoughts, each tool call as an action with its main argument (the file, command, pattern or URL) and a short result, and errors, including why a run failed,
 - the factory's messages (questions, gate requests, "Ready to merge") as responses. A question with one single-select question (an agent's `ask_user` with options) is asked with Linear's select signal instead: the person picks an option, and the pick answers the question,
 - an action and an attachment on the issue when the pull request opens.
 
 Run activity is posted in the order the run produced it. Long text is shortened, secrets are redacted as in the run log, and a failure to reach Linear never fails the run. Bookkeeping events, such as queueing, costs and steering, are not posted.
 
-Replies in the session continue the same work item.
+Replies in the session continue the same work item. A reply on a task that is complete, cancelled or failed gets a response that says the task is closed. When no automation takes a new session, the session gets a response that says so.
 
 ## What Kiln does in Linear
 

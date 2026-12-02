@@ -69,6 +69,8 @@ export function filterMatches(filter: Record<string, unknown> | undefined, data:
   return true;
 }
 
+const CLOSED_WORDS: Record<string, string> = { complete: "complete", cancelled: "cancelled", failed: "closed after it failed" };
+
 export class AutomationService {
   constructor(private readonly k: Kiln) {}
 
@@ -165,6 +167,7 @@ export class AutomationService {
 
     const started: WorkItem[] = [];
     const matched: HandleResult["matched"] = [];
+    let refused = false;
     const aliases = this.k.defs.list().map((f) => f.alias.toLowerCase());
     for (const f of this.k.defs.list()) {
       if (f.status !== "active" || !f.appliedSha) continue;
@@ -177,6 +180,7 @@ export class AutomationService {
           const t = a.triggers.find((tr) => evaluateTrigger(tr, ev, { aliases: aliasMap[a.name] }).ok);
           if (!t) continue;
           if (!this.linearAllowed(ev, resolved)) {
+            refused = true;
             await this.refuseLinear(ev, f.alias, resolved);
             break;
           }
@@ -192,7 +196,17 @@ export class AutomationService {
         started.push(await this.startWith(f.id, "mention", foreman, "", mention, true, undefined, opts));
       }
     }
+    await this.answerUntakenSession(events, started, refused);
     return { started, continued: [], matched };
+  }
+
+  /** A new Linear session no automation took (and none refused) hears so, instead of only "Looking at this issue." */
+  private async answerUntakenSession(events: IncomingEvent[], started: WorkItem[], refused: boolean) {
+    const session = events.find((e) => e.provider === "linear" && e.event === "agent_session_created" && e.data.sessionId);
+    if (!session || started.length || refused) return;
+    await this.k.integrations.linearAgent
+      ?.activity(String(session.data.sessionId), { type: "response", body: "No Kiln automation takes this Linear session, so no agent will work on it. Ask an admin to add a Linear agent session trigger to a factory." })
+      .catch(() => {});
   }
 
   /** Whether an event may reach a factory: routing labels, named aliases, opted-in integrations and channels. */
@@ -328,6 +342,8 @@ export class AutomationService {
       },
       requester: this.person(event.provider, String(d.author ?? event.provider)),
       trackerKey: event.provider === "linear" || event.provider === "jira" ? d.issueId : undefined,
+      // Linear's own branch name for the issue: Linear links the branch and its pull request to the issue.
+      ...(event.provider === "linear" && typeof d.branchName === "string" && d.branchName ? { branch: d.branchName } : {}),
       directAgent: viaForeman ? undefined : agent,
       prompt,
       attachments: opts.attachments,
@@ -428,7 +444,16 @@ export class AutomationService {
           ((w.source.repo === d.repo && w.source.number === d.number) || hasPullRequest(w, String(d.repo), Number(d.number)))),
     );
     if (!match) return [];
-    if (["complete", "cancelled", "failed"].includes(match.state)) return [];
+    if (["complete", "cancelled", "failed"].includes(match.state)) {
+      // A person writing in a closed Linear session hears why nothing happens instead of silence.
+      if (event.provider === "linear" && d.sessionId && event.event === "agent_session_prompted") {
+        await this.k.integrations.linearAgent
+          ?.activity(String(d.sessionId), { type: "response", body: `This task is ${CLOSED_WORDS[match.state]}, so this message does not reach an agent. Start a new session on the issue to continue.` })
+          .catch(() => {});
+        return [match.id];
+      }
+      return [];
+    }
     // A plain thread reply needs a mention when the factory turned auto-respond off.
     const chat = CHAT_SETTINGS[event.provider];
     if (chat && d.isThreadReply) {

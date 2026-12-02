@@ -16,8 +16,10 @@ import { C, newId, type ForemanEvent, type Attachment, type ExecutionOverrides, 
 
 export type StageKind = "triage" | "spec" | "build" | "verify" | "review" | "preview" | "handoff" | "custom" | "blueprint";
 export type PlanStage = PipelineStage & { kind: StageKind };
-type Plan = { mode: "pipeline" | "foreman" | "direct" | "blueprint" | "agent"; stages: PlanStage[]; cursor: number };
-type Item = WorkItem & { plan?: Plan; pendingDiff?: { additions: number; deletions: number; files: number } };
+type Plan = { mode: "pipeline" | "foreman" | "direct" | "blueprint" | "agent" | "session"; stages: PlanStage[]; cursor: number };
+/** A session work item (ADR-021): turns run so far, Claude's session id, and messages waiting for the next turn. */
+type SessionState = { turns: number; harnessSessionId?: string; pending: { by: string; text: string }[] };
+type Item = WorkItem & { plan?: Plan; session?: SessionState; pendingDiff?: { additions: number; deletions: number; files: number } };
 
 const TYPE_TO_KIND: Record<string, StageKind> = {
   TRIAGE: "triage",
@@ -152,6 +154,8 @@ export class Workflow {
     correlationKey?: string;
     /** false: always start a new task, even when an open one looks like the same work. */
     dedupe?: boolean;
+    /** A session work item (ADR-021): `directAgent` works it in turns, in one kept sandbox. */
+    session?: boolean;
   }): Promise<WorkItem & { deduplicated?: { into: string; reason: string; score: number } }> {
     // The same incident reported again (an alarm and a user report, or the same alert twice) joins the open task.
     if (input.dedupe !== false) {
@@ -193,7 +197,13 @@ export class Workflow {
       createdAt: now,
       updatedAt: now,
     };
-    if (input.directAgent) {
+    if (input.session) {
+      // A foreman does not code: a session on the foreman goes to the factory's implementer.
+      const named = input.directAgent ? resolved.agents[input.directAgent] : undefined;
+      const agent = named && named.agentType !== "FOREMAN" ? named.name : (this.agentFor(wi, "IMPLEMENT") ?? this.agentFor(wi, "CUSTOM") ?? named?.name ?? this.agentFor(wi, "FOREMAN")!);
+      wi.plan = { mode: "session", cursor: 0, stages: [{ id: "session", agent, kind: "build" }] };
+      wi.session = { turns: 0, pending: [] };
+    } else if (input.directAgent) {
       const agent = resolved.agents[input.directAgent];
       const kind = (agent && TYPE_TO_KIND[agent.agentType]) ?? "custom";
       wi.plan = { mode: "direct", cursor: 0, stages: [{ id: input.directAgent, agent: input.directAgent, kind }] };
@@ -344,6 +354,7 @@ export class Workflow {
     for (const g of this.k.gates.list({ workItemId: id, state: "open" })) this.k.store.put(C.gates, { ...g, state: "expired", decidedBy: by });
     this.k.audit(by, "work_item.cancelled", id);
     void this.k.stacks.destroyFor(id).catch(() => undefined);
+    void this.k.runs.releaseSession(id);
     return this.move(wi, "cancelled", `cancelled by ${by}`);
   }
 
@@ -815,6 +826,7 @@ export class Workflow {
       this.save(wi);
     }
     if (wi.plan?.mode === "agent") return this.foremanTurn(wi);
+    if (wi.plan?.mode === "session") return this.sessionTurn(wi);
     // Waiting at a gate: nothing to do until it is decided.
     const waitingOn = wi.state === "awaiting_spec" ? "spec" : wi.state === "awaiting_preview" ? "preview" : undefined;
     if (waitingOn && this.k.gates.list({ workItemId: wi.id, state: "open" }).some((g) => g.kind === waitingOn)) return "wait";
@@ -1467,10 +1479,116 @@ export class Workflow {
     return "done";
   }
 
+  /** A session work item (ADR-021). */
+  isSession(wi: WorkItem): boolean {
+    return (wi as Item).plan?.mode === "session";
+  }
+
+  /**
+   * One turn of a session: the session's agent works the request (first turn) or the messages since the last turn, in
+   * the session's kept sandbox, resuming its Claude session. Then the branch is pushed, a draft pull request is opened or
+   * updated, and the agent's answer goes to the person. The task waits in handed_off for the next message.
+   */
+  private async sessionTurn(wi: Item): Promise<StepResult> {
+    const s: SessionState = wi.session ?? { turns: 0, pending: [] };
+    const first = s.turns === 0;
+    if (!first && !s.pending.length) return "done";
+    const messages = s.pending.map((m) => `${m.by}: ${m.text}`).join("\n\n");
+    // Without the kept sandbox (a restart, the idle limit) Claude starts over: it gets the request and everything since.
+    const cold = [this.briefing(wi), "", "This continues earlier work on this branch; the conversation so far is above.", "", "New:", messages].join("\n");
+    const prompt = first ? this.briefing(wi) : messages;
+    wi.session = { ...s, turns: s.turns + 1, pending: [] };
+    wi.blockedReason = undefined;
+    if (wi.state !== "building") wi = this.move(wi, "building", first ? "session started" : "session continued");
+    else this.save(wi);
+    if (first) await this.moveTrackerIssue(wi, "handoff");
+    const agent = wi.plan!.stages[0]!.agent!;
+    this.checkBudget(wi);
+    const run = await this.k.runs.execute({
+      factory: wi.factory,
+      sha: wi.definitionSha,
+      agent,
+      stage: "session",
+      prompt,
+      workItem: wi,
+      branch: this.branch(wi),
+      push: true,
+      overrides: wi.execution,
+      workItemBudgetUsd: this.itemBudget(wi),
+      session: { key: wi.id, ...(s.harnessSessionId ? { resume: s.harnessSessionId, coldPrompt: cold } : {}) },
+      ask: true,
+    });
+    const fresh = this.get(wi.id)!;
+    this.countRun(fresh, run);
+    if (run.harnessSessionId) fresh.session = { ...fresh.session!, harnessSessionId: run.harnessSessionId };
+    this.say(fresh, agent, "agent", run.summary || `${agent} ${run.status}`);
+    this.save(fresh);
+    Object.assign(wi, fresh);
+    const stopped = run.status === "cancelled" || run.status === "blocked";
+    if (!stopped && this.hasBranch(wi)) await this.ensurePullRequest(wi, true);
+    const answer = stopped
+      ? `Stopped. Send a message to continue.`
+      : run.status === "succeeded"
+        ? [run.summary?.trim() || "Done.", wi.pr ? `\nPull request: ${wi.pr.url}` : ""].join("")
+        : `I could not finish this turn: ${run.summary || run.error?.message || run.status}`;
+    await this.k.notify(wi, answer);
+    const now = this.get(wi.id)!;
+    if (now.state !== "building") return "done";
+    this.move(now, "handed_off", stopped ? "turn stopped" : "turn finished");
+    return (this.get(wi.id) as Item).session?.pending.length ? "continue" : "done";
+  }
+
+  /** A person's message in a session: fed into the running turn, or the next turn's request. */
+  async sessionMessage(id: string, by: string, text: string, via = "web") {
+    const wi = this.get(id) as Item | undefined;
+    if (!wi || !this.isSession(wi) || !isActive(wi.state)) return;
+    this.addMessage(id, by, text);
+    if (!this.k.runs.mayFollowUpTask(wi, by)) {
+      this.k.audit(by, "work_item.followup_declined", id, { via });
+      return;
+    }
+    const live = this.k.runs.list({ workItemId: id }).find((r) => this.k.runs.isActive(r.id) && r.status === "running");
+    if (live) {
+      try {
+        await this.k.runs.steer(live.id, text, by);
+        return;
+      } catch {
+        // The turn ended meanwhile: the message waits for the next turn.
+      }
+    }
+    const fresh = this.get(id) as Item;
+    fresh.session = { ...(fresh.session ?? { turns: 1, pending: [] }), pending: [...(fresh.session?.pending ?? []), { by, text }] };
+    this.save(fresh);
+    void this.advance(id);
+  }
+
+  /** "stop" in a session: the running turn stops, and the task waits for the next message. */
+  async stopSession(id: string, by: string) {
+    const live = this.k.runs.list({ workItemId: id }).filter((r) => this.k.runs.isLive(r.id));
+    for (const r of live) await this.k.runs.interrupt(r.id, by).catch(() => undefined);
+    if (!live.length) {
+      const wi = this.get(id);
+      if (wi) await this.k.notify(wi, "Nothing is running. Send a message to continue.");
+    }
+  }
+
+  /** The issue closed or left the factory in Linear: stop the session and destroy its sandbox. */
+  async closeSession(id: string, how: "done" | "canceled" | "unassigned") {
+    const wi = this.get(id);
+    if (!wi || !isActive(wi.state)) return;
+    const by = how === "done" ? "linear:done" : `linear:${how}`;
+    if (how === "done" && wi.state === "handed_off") await this.complete(id, { by: "human", ref: `linear:${wi.trackerKey ?? wi.source.issueId ?? id}` });
+    else await this.cancel(id, by);
+    const closed = this.get(id);
+    if (closed && how !== "done") await this.k.notify(closed, how === "unassigned" ? "I've been unassigned and stopped working on this issue." : "The issue was canceled, so I stopped working on it.");
+  }
+
   /** A gate was decided: continue, revise or stop. */
   async onGateDecided(gate: Gate) {
     const wi = this.get(gate.workItemId);
     if (!wi || !isActive(wi.state)) return;
+    // A session's question is answered to the run that asked it, which is waiting for it.
+    if (this.isSession(wi) && gate.kind === "question") return;
     // The person picked the change set's repositories (ADR-020).
     if (gate.name === "repositories" && gate.answer) {
       const keys = this.resolved(wi).factory.repositories.map((x) => `${x.owner}/${x.name}`);
@@ -1533,6 +1651,7 @@ export class Workflow {
       this.k.store.put(C.gates, { ...g, state: "approved", decidedBy: completion.by === "merge" ? "forge:merge" : g.decidedBy, decidedAt: this.k.clock.now().toISOString() });
     }
     void this.k.stacks.destroyFor(id).catch(() => undefined);
+    void this.k.runs.releaseSession(id);
     await this.moveTrackerIssue(next, "done");
     await this.k.notify(next, `Done: ${next.pr?.url ?? next.title} is ${completion.by === "merge" ? "merged" : "confirmed complete"}.`);
     return next;

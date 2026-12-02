@@ -375,6 +375,8 @@ export const AutomationFrontmatter = z
     agent: z.string().optional(),
     displayName: z.string().nullable().optional(),
     triggers: z.array(Trigger).min(1),
+    /** Start session work items (ADR-021): one agent, one kept sandbox, a turn per message, no foreman stages. */
+    session: z.boolean().optional(),
     ...executionShape,
     /** Execution overrides for runs this automation starts (environmentId, runner… come from executionShape). */
     workerHost: z.string().min(1).nullable().optional(),

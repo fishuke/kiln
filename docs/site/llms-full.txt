@@ -1093,6 +1093,7 @@ Generated from `packages/schema`. Unknown keys are errors. Run `kiln schema <kin
 | `triggers[].schedule` | object |  |  |
 | `triggers[].schedule.cron` | string | yes |  |
 | `triggers[].schedule.name` | string |  |  |
+| `session` | boolean |  |  |
 | `harness` | object \| null |  |  |
 | `harness.type` | `claude-code` \| `codex` \| `opencode` \| `gemini` \| `pi` | yes |  |
 | `harness.model` | string |  |  |
@@ -4750,6 +4751,28 @@ When work starts from a session, Kiln keeps the session up to date:
 Run activity is posted in the order the run produced it. Long text is shortened, secrets are redacted as in the run log, and a failure to reach Linear never fails the run. Bookkeeping events, such as queueing, costs and steering, are not posted.
 
 Replies in the session continue the same work item. A reply on a task that is complete, cancelled or failed gets a response that says the task is closed. When no automation takes a new session, the session gets a response that says so.
+
+## Session automations
+
+An automation with `session: true` works a Linear session the way one person with a coding agent would ([ADR-021](../../adr/0021-linear-session-runner.md)):
+
+```markdown
+---
+agent: implement
+session: true
+triggers:
+  - provider: linear
+    event: agent_session_created
+---
+```
+
+- One agent works the request at once. There is no triage, spec or review run first. When `agent` names a foreman, the factory's implementer does the work.
+- The agent works in turns. After each turn, Kiln pushes the branch, opens or updates a draft pull request, and posts the agent's answer with the pull request link. Then the task waits in Handed off.
+- A reply during a turn goes into the running turn. A reply after a turn starts the next turn in the same sandbox, and Claude resumes its own session. The new turn's prompt holds only the new messages.
+- If the sandbox is gone (a restart, or 24 hours without a message), the next turn starts in a new sandbox with the request and the conversation so far.
+- A question the agent asks (Claude's `AskUserQuestion`) is a question in the session. The agent waits for the answer for up to 7 days.
+- `stop` (Linear's stop button or the word) stops the running turn. The task waits for the next message.
+- When the issue moves to Done, the task completes. When it is canceled, or Kiln is unassigned, the task is cancelled. In both cases the sandbox is destroyed.
 
 ## What Kiln does in Linear
 

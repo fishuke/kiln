@@ -5,6 +5,7 @@ import { hasPullRequest } from "./change-set";
 import { KilnError } from "./errors";
 import type { Kiln } from "./kiln";
 import { evaluateTrigger, STAGE_OF_STATE, type AliasMap, type CheckOutcome } from "./matchers";
+import { isActive } from "./state";
 import { C, newId, type Attachment, type ExecutionOverrides, type WorkItem } from "./types";
 
 export { parseCron } from "@kiln/schema";
@@ -279,8 +280,9 @@ export class AutomationService {
     event: IncomingEvent,
     opts: { attachments?: Attachment[]; envelope?: string } = {},
   ) {
-    const viaForeman = resolved.agents[a.agent]?.agentType === "FOREMAN";
     const fm = resolved.parsed.automations[a.name]?.frontmatter;
+    // A session automation's agent works the request directly (ADR-021).
+    const viaForeman = resolved.agents[a.agent]?.agentType === "FOREMAN" && !fm?.session;
     const execution: ExecutionOverrides = {
       harness: fm?.harness ? a.harness.type : undefined,
       model: fm?.model || fm?.harness ? a.harness.model : undefined,
@@ -293,7 +295,7 @@ export class AutomationService {
       requiredRepos: fm?.required_repos?.map((r) => (typeof r === "string" ? r : `${r.owner}/${r.name}`)),
     };
     const hasOverrides = Object.values(execution).some((v) => v !== undefined);
-    return this.startWith(factory, a.name, a.agent, a.prompt, event, viaForeman, hasOverrides ? execution : undefined, opts);
+    return this.startWith(factory, a.name, a.agent, a.prompt, event, viaForeman, hasOverrides ? execution : undefined, { ...opts, ...(fm?.session ? { session: true } : {}) });
   }
 
   private async startWith(
@@ -304,7 +306,7 @@ export class AutomationService {
     event: IncomingEvent,
     viaForeman: boolean,
     execution: ExecutionOverrides | undefined,
-    opts: { attachments?: Attachment[]; envelope?: string } = {},
+    opts: { attachments?: Attachment[]; envelope?: string; session?: boolean } = {},
   ) {
     const d = event.data;
     const title =
@@ -345,6 +347,7 @@ export class AutomationService {
       // Linear's own branch name for the issue: Linear links the branch and its pull request to the issue.
       ...(event.provider === "linear" && typeof d.branchName === "string" && d.branchName ? { branch: d.branchName } : {}),
       directAgent: viaForeman ? undefined : agent,
+      ...(opts.session ? { session: true } : {}),
       prompt,
       attachments: opts.attachments,
       execution,
@@ -414,6 +417,14 @@ export class AutomationService {
         return [wi.id];
       }
     }
+    // The issue was finished, canceled or taken from the factory in Linear: its session work stops (ADR-021).
+    if (event.provider === "linear" && (event.event === "issue_state_changed" || event.event === "issue_unassigned")) {
+      const types = (d.state_types as string[] | undefined) ?? [];
+      const how = event.event === "issue_unassigned" ? "unassigned" : types.includes("completed") ? "done" : types.includes("canceled") ? "canceled" : undefined;
+      const sessions = how ? items.filter((w) => this.k.workflow.isSession(w) && isActive(w.state) && (w.source.issueId === d.issueId || w.trackerKey === d.issueId)) : [];
+      for (const w of sessions) await this.k.workflow.closeSession(w.id, how!);
+      if (sessions.length) return sessions.map((w) => w.id);
+    }
     // Only comments, replies and session prompts continue work; labels, pushes and state changes start new work or nothing.
     const continuing = [
       "app_mention",
@@ -466,8 +477,13 @@ export class AutomationService {
     const text = String(d.text ?? "")
       .replace(/<@[^>]+>\s*/g, "")
       .trim();
-    if (!text) return [match.id];
     const author = this.person(event.provider, String(d.author ?? event.provider));
+    // Linear's stop signal (or the word) stops a session's running turn.
+    if (this.k.workflow.isSession(match) && (d.signal === "stop" || /^stop( session| working)?$/i.test(text))) {
+      await this.k.workflow.stopSession(match.id, author);
+      return [match.id];
+    }
+    if (!text) return [match.id];
     const open = this.k.gates.list({ workItemId: match.id, state: "open" });
     // Text in a thread or comment is content, not authority: only a gate's assignees decide it.
     const mayDecide = (g: { assignees: string[] }) => this.k.gates.mayDecide(g, author);
@@ -484,6 +500,8 @@ export class AutomationService {
       });
     } else if (question) {
       await this.k.gates.decide(question.id, { decision: "answer", answer: text, by: author, via: event.provider });
+    } else if (this.k.workflow.isSession(match)) {
+      await this.k.workflow.sessionMessage(match.id, author, text, event.provider);
     } else {
       const live = this.k.runs.list({ workItemId: match.id }).find((r) => this.k.runs.isActive(r.id));
       // The factory's "Who can send follow-ups" setting: anyone else's reply is kept on the task but does not steer the run.

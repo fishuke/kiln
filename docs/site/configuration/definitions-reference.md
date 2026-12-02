@@ -147,6 +147,7 @@ Generated from `packages/schema`. Unknown keys are errors. Run `kiln schema <kin
 | `triggers[].schedule` | object |  |  |
 | `triggers[].schedule.cron` | string | yes |  |
 | `triggers[].schedule.name` | string |  |  |
+| `session` | boolean |  |  |
 | `harness` | object \| null |  |  |
 | `harness.type` | `claude-code` \| `codex` \| `opencode` \| `gemini` \| `pi` | yes |  |
 | `harness.model` | string |  |  |

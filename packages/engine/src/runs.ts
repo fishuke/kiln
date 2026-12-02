@@ -99,7 +99,7 @@ export type ExecuteInput = {
    * A session's turn (ADR-021): the sandbox outlives the run, kept under `key` for the session's next turn, and a turn in
    * a kept sandbox resumes the harness session `resume`. A turn without a kept sandbox starts a new one and does not resume.
    */
-  session?: { key: string; resume?: string };
+  session?: { key: string; resume?: string; coldPrompt?: string };
   /** The agent's own questions (Claude's AskUserQuestion) go to the work item's requester as question gates. */
   ask?: boolean;
 };
@@ -363,6 +363,11 @@ export class RunService {
 
   isActive(runId: string) {
     return this.sessions.has(runId) || this.remotes.has(runId);
+  }
+
+  /** Started in this process and not finished: preparing its sandbox, waiting for a slot, or running. */
+  isLive(runId: string) {
+    return this.live.has(runId) || this.isActive(runId);
   }
 
   /**
@@ -951,7 +956,8 @@ export class RunService {
       sandbox,
       cwd,
       instructions,
-      prompt: input.prompt,
+      // A turn that meant to resume but has no kept sandbox starts over with the whole conversation.
+      prompt: !kept && input.session?.coldPrompt ? input.session.coldPrompt : input.prompt,
       model,
       skills,
       mcpServers: agentEnv.mcpServers,
@@ -1616,10 +1622,11 @@ export class RunService {
     const session = this.sessions.get(runId);
     const remote = this.remotes.get(runId);
     const waiting = this.retryWaits.get(runId);
-    if (!session && !remote && !waiting) throw new KilnError("operation_not_supported", `run ${runId} is not running`);
+    if (!session && !remote && !waiting && !this.live.has(runId)) throw new KilnError("operation_not_supported", `run ${runId} is not running`);
+    // A run still preparing its sandbox stops as soon as its agent starts.
     this.k.stopping.set(runId, "interrupt");
     if (waiting) waiting();
-    else await (session ?? remote)!.stop();
+    else await (session ?? remote)?.stop();
     this.k.audit(by, "run.interrupted", runId);
   }
 

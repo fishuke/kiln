@@ -1,0 +1,172 @@
+import { FakeHarness, type FakeScript } from "@kiln/harness";
+import { FakeLinearAgentApi, type IncomingEvent } from "@kiln/integrations";
+import { describe, expect, it } from "vitest";
+import { createTestKiln, sampleTree, waitFor } from "./testing";
+
+const ev = (
+  event: string,
+  data: IncomingEvent["data"],
+  deliveryId: string,
+): IncomingEvent => ({ provider: "linear", event, data, deliveryId });
+const SESSION =
+  "---\nagent: implement\nsession: true\ntriggers:\n  - provider: linear\n    event: agent_session_created\n---\n";
+
+function sessionKiln(script: FakeScript) {
+  const harness = new FakeHarness(script);
+  const linear = new FakeLinearAgentApi();
+  const { kiln } = createTestKiln({
+    preview: false,
+    harness: () => harness,
+    adapters: { linearAgent: linear },
+    tree: sampleTree({ "automations/linear/automation.md": SESSION }),
+  });
+  const start = async (text = "fix the login") => {
+    const { started } = await kiln.automations.handle(
+      ev(
+        "agent_session_created",
+        {
+          issueId: "i1",
+          title: "Fix login",
+          body: text,
+          text,
+          sessionId: "as1",
+        },
+        `c-${Math.random()}`,
+      ),
+    );
+    return started[0]!;
+  };
+  const say = (text: string) =>
+    kiln.automations.handle(
+      ev(
+        "agent_session_prompted",
+        { issueId: "i1", sessionId: "as1", text, author: "a@acme.test" },
+        `p-${Math.random()}`,
+      ),
+    );
+  return { kiln, harness, linear, start, say };
+}
+
+/** A turn that changes a file, so Kiln has a branch to push. */
+const edit: FakeScript = async (ctx) => {
+  const dir = ctx.opts.cwd ? `${ctx.opts.cwd}/` : "";
+  await ctx.opts.sandbox.writeFile(
+    `${dir}turn-${ctx.opts.resume ?? "first"}.txt`,
+    ctx.opts.prompt,
+  );
+  if (!ctx.opts.resume) ctx.emit({ type: "session", id: "claude-1" });
+  return {
+    summary: ctx.opts.resume
+      ? `Resumed and did: ${ctx.opts.prompt}`
+      : "Fixed the login.",
+  };
+};
+
+describe("session work items (ADR-021)", () => {
+  it("works on the request at once and answers in the session with a draft pull request", async () => {
+    const { kiln, harness, linear, start } = sessionKiln(edit);
+    const wi = await start();
+    const done = await waitFor(kiln, wi.id, ["handed_off", "blocked"]);
+    expect(done.state).toBe("handed_off");
+    // One agent, no triage, spec or review runs.
+    expect(
+      kiln.runs.list({ workItemId: wi.id }).map((r) => [r.agent, r.stage]),
+    ).toEqual([["implement", "session"]]);
+    expect(harness.started[0]!.prompt).toContain("fix the login");
+    expect(harness.started[0]!.onQuestion).toBeTypeOf("function");
+    expect(done.pr).toBeDefined();
+    const response = linear.activities
+      .filter((a) => a.activity.type === "response")
+      .at(-1)!.activity.body;
+    expect(response).toContain("Fixed the login.");
+    expect(response).toContain(done.pr!.url);
+    expect(kiln.gates.list({ workItemId: wi.id, state: "open" })).toEqual([]);
+  });
+
+  it("starts the next turn from a reply, in the same sandbox, resuming Claude's session", async () => {
+    const { kiln, harness, start, say } = sessionKiln(edit);
+    const wi = await start();
+    await waitFor(kiln, wi.id, ["handed_off"]);
+    await say("and the footer");
+    await waitFor(kiln, wi.id, ["building"], 2000).catch(() => undefined);
+    await waitFor(kiln, wi.id, ["handed_off"]);
+    expect(harness.started).toHaveLength(2);
+    expect(harness.started[1]!.resume).toBe("claude-1");
+    expect(harness.started[1]!.prompt).toContain("and the footer");
+    expect(harness.started[1]!.prompt).not.toContain("fix the login");
+    expect(harness.started[1]!.sandbox.id).toBe(harness.started[0]!.sandbox.id);
+  });
+
+  it("feeds a reply into the running turn", async () => {
+    const { kiln, harness, start, say } = sessionKiln(async (ctx) => ({
+      summary: `heard: ${(await ctx.nextSteer(5000)) ?? "nothing"}`,
+    }));
+    const wi = await start();
+    await waitFor(kiln, wi.id, ["building"]);
+    for (
+      let i = 0;
+      i < 100 &&
+      !kiln.runs
+        .list({ workItemId: wi.id })
+        .some((r) => kiln.runs.isActive(r.id) && r.status === "running");
+      i++
+    )
+      await new Promise((r) => setTimeout(r, 20));
+    await say("use the blue button");
+    await waitFor(kiln, wi.id, ["handed_off"]);
+    expect(kiln.runs.list({ workItemId: wi.id })[0]!.summary).toBe(
+      "heard: use the blue button",
+    );
+    expect(harness.started).toHaveLength(1);
+  });
+
+  it("stops the running turn on stop", async () => {
+    const { kiln, linear, start, say } = sessionKiln(async (ctx) => {
+      await ctx.nextSteer(5000);
+      return { summary: ctx.signal.cancelled ? "" : "kept going" };
+    });
+    const wi = await start();
+    for (
+      let i = 0;
+      i < 100 &&
+      !kiln.runs
+        .list({ workItemId: wi.id })
+        .some((r) => r.status === "running");
+      i++
+    )
+      await new Promise((r) => setTimeout(r, 20));
+    await say("stop");
+    await waitFor(kiln, wi.id, ["handed_off"]);
+    expect(
+      linear.activities.filter((a) => a.activity.type === "response").at(-1)!
+        .activity.body,
+    ).toMatch(/^Stopped/);
+  });
+
+  it("closes the session when the issue is done or canceled in Linear, and destroys its sandbox", async () => {
+    const { kiln, start } = sessionKiln(edit);
+    const wi = await start();
+    await waitFor(kiln, wi.id, ["handed_off"]);
+    await kiln.automations.handle(
+      ev(
+        "issue_state_changed",
+        { issueId: "i1", issue_ids: ["i1"], state_types: ["canceled"] },
+        "s1",
+      ),
+    );
+    expect(kiln.workflow.get(wi.id)!.state).toBe("cancelled");
+  });
+
+  it("starts cold with the conversation so far when the sandbox is gone", async () => {
+    const { kiln, harness, start, say } = sessionKiln(edit);
+    const wi = await start();
+    await waitFor(kiln, wi.id, ["handed_off"]);
+    await kiln.runs.releaseSession(wi.id);
+    await say("and the footer");
+    await waitFor(kiln, wi.id, ["building"], 2000).catch(() => undefined);
+    await waitFor(kiln, wi.id, ["handed_off"]);
+    expect(harness.started[1]!.resume).toBeUndefined();
+    expect(harness.started[1]!.prompt).toContain("fix the login");
+    expect(harness.started[1]!.prompt).toContain("and the footer");
+  });
+});

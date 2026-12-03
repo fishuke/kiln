@@ -174,12 +174,17 @@ export class AutomationService {
       if (f.status !== "active" || !f.appliedSha) continue;
       const resolved = this.k.defs.resolved(f.appliedSha);
       const aliasMap = this.aliasMap(f.appliedSha);
-      for (const a of Object.values(resolved.automations)) {
+      const isSession = (a: ResolvedAutomation) => Boolean(resolved.parsed.automations[a.name]?.frontmatter?.session);
+      const byLabels = (a: ResolvedAutomation) => a.triggers.some((tr) => Array.isArray((tr.filter as { labels?: unknown } | undefined)?.labels));
+      // One Linear session is one task: a session automation that filters on labels goes before the others (ADR-021).
+      const ordered = Object.values(resolved.automations).sort((x, y) => Number(isSession(y) && byLabels(y)) - Number(isSession(x) && byLabels(x)));
+      for (const a of ordered) {
         if (!a.enabled) continue;
         for (const ev of events) {
           if (!this.reaches(ev, f.id, f.alias, resolved, aliases)) continue;
           const t = a.triggers.find((tr) => evaluateTrigger(tr, ev, { aliases: aliasMap[a.name] }).ok);
           if (!t) continue;
+          if (isSession(a) && ev.data.sessionId && started.some((w) => w.source.sessionId === ev.data.sessionId)) break;
           if (!this.linearAllowed(ev, resolved)) {
             refused = true;
             await this.refuseLinear(ev, f.alias, resolved);
@@ -413,7 +418,9 @@ export class AutomationService {
     if (event.provider === "github" && event.event === "pull_request_review_submitted" && d.repo && d.number && d.state !== "approved") {
       const wi = items.find((w) => hasPullRequest(w, String(d.repo), Number(d.number)));
       if (wi) {
-        await this.k.workflow.onReviewSubmitted(d.repo, d.number, String(d.text ?? "changes requested"), String(d.author ?? "reviewer"));
+        // A review on a session's pull request is the next message in the session (ADR-021).
+        if (this.k.workflow.isSession(wi)) await this.k.workflow.sessionMessage(wi.id, this.person("github", String(d.author ?? "reviewer")), `Pull request review: ${d.text ?? "changes requested"}`, "github");
+        else await this.k.workflow.onReviewSubmitted(d.repo, d.number, String(d.text ?? "changes requested"), String(d.author ?? "reviewer"));
         return [wi.id];
       }
     }

@@ -395,6 +395,14 @@ describe("claude code sessions and questions", () => {
     expect(events).toContainEqual({ type: "message", text: "resumed claude-session-1: and the footer" });
   });
 
+  it("passes the reasoning effort and a fallback model to Claude", async () => {
+    const { sandbox, spawned } = scriptedSandbox();
+    await collect((await new ClaudeCodeAdapter().start({ ...base, sandbox, effort: "high", fallbackModel: "claude-sonnet-5-5" })).events);
+    const args = spawned[0]!.join(" ");
+    expect(args).toMatch(/--effort[= ]high/);
+    expect(args).toMatch(/--fallback-model[= ]claude-sonnet-5-5/);
+  });
+
   it("asks AskUserQuestion through the callback and gives Claude the answer", async () => {
     const { sandbox, spawned } = scriptedSandbox();
     const asked: unknown[] = [];

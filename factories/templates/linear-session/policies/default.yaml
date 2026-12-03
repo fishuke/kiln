@@ -1,0 +1,4 @@
+description: What the session agent may touch and spend
+protectedPaths: [.github/workflows/**]
+deniedActions: [merge, approve, deploy]
+maxUsdPerWorkItem: 40

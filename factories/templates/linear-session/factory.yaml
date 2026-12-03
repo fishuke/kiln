@@ -1,0 +1,12 @@
+schemaVersion: kiln/v1
+name: Linear session
+alias: linear-session
+description: One agent works each Linear session, with the internet and the issue's full context (ADR-021)
+repositories:
+  # Add routing rules when the factory has more than one repository (see docs/site/integrations/linear.md).
+  - { owner: acme, name: web-app }
+integrations: [github, linear]
+agentDefaults:
+  harness: { type: claude-code, model: claude-opus-5-5, reasoningLevel: high, fallbackModel: claude-sonnet-5-5 }
+  runner: open-node
+budgets: { perWorkItemUsd: 40, monthlyUsd: 6000 }

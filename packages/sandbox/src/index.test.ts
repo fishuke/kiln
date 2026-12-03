@@ -192,6 +192,11 @@ describe("docker sandbox", () => {
     expect(fake.calls.some((c) => c.args.includes("kiln-egress-rule"))).toBe(false);
   });
 
+  it("passes * to the proxy for open egress, with the denied hosts", () => {
+    const rule = egressRule({ ...spec, repos: [], runner: { ...spec.runner, egress: ["*"] }, deniedHosts: ["evil.test"] });
+    expect(rule).toEqual({ allow: ["*"], deny: ["evil.test"] });
+  });
+
   it("passes only literal hosts to the proxy", () => {
     const rule = egressRule({ ...spec, repos: [], runner: { ...spec.runner, egress: ["Registry.NPMJS.org", ".amazonaws.com", "10.0.0.5", "a.test,b.test", "x.test\nacl all", "", "blocked.test"] }, deniedHosts: ["blocked.test", "bad host"] });
     expect(rule).toEqual({ allow: ["registry.npmjs.org", ".amazonaws.com", "10.0.0.5"], deny: ["blocked.test"] });

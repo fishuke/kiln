@@ -64,6 +64,7 @@ Generated from `packages/schema`. Unknown keys are errors. Run `kiln schema <kin
 | `agentDefaults.harness.type` | `claude-code` \| `codex` \| `opencode` \| `gemini` \| `pi` | yes |  |
 | `agentDefaults.harness.model` | string |  |  |
 | `agentDefaults.harness.reasoningLevel` | `low` \| `medium` \| `high` \| `xhigh` \| `max` |  |  |
+| `agentDefaults.harness.fallbackModel` | string |  |  |
 | `agentDefaults.harness.auth` | object \| object \| object \| object \| null |  |  |
 | `agentDefaults.model` | string \| null |  |  |
 | `agentDefaults.runner` | string \| null |  |  |
@@ -126,6 +127,7 @@ Generated from `packages/schema`. Unknown keys are errors. Run `kiln schema <kin
 | `harness.type` | `claude-code` \| `codex` \| `opencode` \| `gemini` \| `pi` | yes |  |
 | `harness.model` | string |  |  |
 | `harness.reasoningLevel` | `low` \| `medium` \| `high` \| `xhigh` \| `max` |  |  |
+| `harness.fallbackModel` | string |  |  |
 | `harness.auth` | object \| object \| object \| object \| null |  |  |
 | `model` | string \| null |  |  |
 | `runner` | string \| null |  |  |
@@ -157,6 +159,7 @@ Generated from `packages/schema`. Unknown keys are errors. Run `kiln schema <kin
 | `harness.type` | `claude-code` \| `codex` \| `opencode` \| `gemini` \| `pi` | yes |  |
 | `harness.model` | string |  |  |
 | `harness.reasoningLevel` | `low` \| `medium` \| `high` \| `xhigh` \| `max` |  |  |
+| `harness.fallbackModel` | string |  |  |
 | `harness.auth` | object \| object \| object \| object \| null |  |  |
 | `model` | string \| null |  |  |
 | `runner` | string \| null |  |  |
@@ -301,6 +304,7 @@ Generated from `packages/schema`. Unknown keys are errors. Run `kiln schema <kin
 | `configurations[].agents[].harness.type` | `claude-code` \| `codex` \| `opencode` \| `gemini` \| `pi` | yes |  |
 | `configurations[].agents[].harness.model` | string |  |  |
 | `configurations[].agents[].harness.reasoningLevel` | `low` \| `medium` \| `high` \| `xhigh` \| `max` |  |  |
+| `configurations[].agents[].harness.fallbackModel` | string |  |  |
 | `configurations[].agents[].harness.auth` | object \| object \| object \| object \| null |  |  |
 | `configurations[].runner` | string |  |  |
 | `tasks` | list of string | yes |  |

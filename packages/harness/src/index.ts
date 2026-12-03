@@ -54,6 +54,10 @@ export type StartOptions = {
    * the run stops. Claude Code only; without it the agent has no way to ask.
    */
   onQuestion?: (input: AgentQuestionInput, signal: AbortSignal) => Promise<AgentQuestionAnswer>;
+  /** Reasoning effort (an agent's `harness.reasoningLevel`). Claude Code only. */
+  effort?: "low" | "medium" | "high" | "xhigh" | "max";
+  /** The model to use when `model` is overloaded or unavailable. Claude Code only. */
+  fallbackModel?: string;
 };
 
 export interface HarnessSession {
@@ -340,6 +344,8 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
         ? { permissionMode: "default" as const, canUseTool: answerQuestions(opts.onQuestion), disallowedTools: ["mcp__kiln__ask_user"] }
         : { permissionMode: "bypassPermissions" as const, allowDangerouslySkipPermissions: true }),
       ...(opts.resume ? { resume: opts.resume } : {}),
+      ...(opts.effort ? { effort: opts.effort } : {}),
+      ...(opts.fallbackModel && opts.fallbackModel !== opts.model ? { fallbackModel: opts.fallbackModel } : {}),
       abortController: session.abort,
       extraArgs,
       ...(settings ? { settings } : {}),

@@ -968,6 +968,8 @@ export class RunService {
       env: { ...agentEnv.env, ...this.runEnv(run, input, agent.agentType, token) },
       // Only a kept sandbox still has the harness's session files to resume from.
       ...(kept && input.session?.resume ? { resume: input.session.resume } : {}),
+      ...(agent.harness.reasoningLevel ? { effort: agent.harness.reasoningLevel } : {}),
+      ...(agent.harness.fallbackModel ? { fallbackModel: agent.harness.fallbackModel } : {}),
       ...(input.ask ? { onQuestion: (q: AgentQuestionInput, signal: AbortSignal) => this.askPerson(run, q, signal) } : {}),
     });
     // A limit was reached while the sandbox was being prepared.

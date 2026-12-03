@@ -1,4 +1,4 @@
-# Sandbox base image: Node 22, pnpm, git, Playwright browsers, the three harness CLIs and the
+# Sandbox base image: Node 22, pnpm, git, gh, Playwright browsers, the three harness CLIs and the
 # browser MCP server for computer use (with the Chromium build it expects), and the SigNoz MCP server.
 # Pin CLI versions here so adapter contract tests and real runs agree.
 FROM mcr.microsoft.com/playwright:v1.56.0-noble AS runner
@@ -34,6 +34,12 @@ RUN npm install -g corepack@${COREPACK_VERSION} && corepack enable \
   && npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} @openai/codex@${CODEX_VERSION} opencode-ai@${OPENCODE_VERSION} @playwright/mcp@${PLAYWRIGHT_MCP_VERSION} \
   && cd "$(npm root -g)/@playwright/mcp" && npx --no-install playwright install chromium \
   && useradd -m -u 1000 agent || true
+# GitHub CLI from GitHub's signed apt repository: agents read issues and pull requests and attach media (ADR-021).
+RUN install -d -m 0755 /etc/apt/keyrings \
+  && curl -fsSL -o /etc/apt/keyrings/githubcli-archive-keyring.gpg https://cli.github.com/packages/githubcli-archive-keyring.gpg \
+  && chmod go+r /etc/apt/keyrings/githubcli-archive-keyring.gpg \
+  && echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" > /etc/apt/sources.list.d/github-cli.list \
+  && apt-get update && apt-get install -y --no-install-recommends gh && rm -rf /var/lib/apt/lists/* && gh --version
 # Repositories pin their package manager (packageManager); fetch it without asking.
 ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 USER 1000

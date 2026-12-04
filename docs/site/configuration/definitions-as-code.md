@@ -264,6 +264,8 @@ blueprint:
 
 Each stage runs its staffed agent with the stage prompt. The agent can name the edge that holds (`next` in its result); with several edges and no answer the foreman decides; with one edge it is taken. A stage with no edge that holds ends the workflow, with the pull request handed off to a person.
 
+The factory's **Automations › Pipelines** page draws the blueprint as a graph: stages from the entry on the left, each with its staffed agent, edges with their conditions, loops as dashed back edges, and the hand-off after the stages with no way forward. Each pipeline is drawn the same way, with its gates and its `on_fail` loops. Hover a stage or an edge for its full text.
+
 Edges may loop back to an earlier stage. A stage that is entered more than five times stops the task as `blocked` with the reason "blueprint stage <id> ran 5 times without finishing", so a cycle cannot spend the whole budget.
 
 ## Related pages

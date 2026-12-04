@@ -3,6 +3,8 @@ import { notFound } from "next/navigation";
 import { Bell, Bot, Clock, CornerUpLeft, FileCheck2, Layers, ShieldCheck, SkipForward, Sparkles, Zap } from "lucide-react";
 import { Code, Empty, Page, PageHeader, Section } from "@/components/kiln/ui";
 import { Badge } from "@/components/ui/badge";
+import { FlowGraph } from "@/components/kiln/flow-graph";
+import { blueprintFlow, pipelineFlow } from "@/lib/flow-layout";
 import { api, safe } from "@/lib/kiln";
 import { AreaTabs } from "../automations/_components/area-tabs";
 
@@ -32,6 +34,7 @@ export default async function Pipelines({ params }: { params: Promise<{ factory:
   const pipelines = Object.entries(f.pipelines) as [string, Pipeline][];
   const gates = Object.entries(f.gates) as [string, Gate][];
   const defaultName = f.definition.defaultPipeline;
+  const blueprint = f.definition.blueprint as Parameters<typeof blueprintFlow>[0] | undefined;
   pipelines.sort(([a], [b]) => Number(b === defaultName) - Number(a === defaultName));
   const usedBy = (gate: string) => pipelines.flatMap(([p, pl]) => pl.stages.filter((s) => s.gate === gate).map((s) => `${p} › ${s.id}`));
 
@@ -57,7 +60,26 @@ export default async function Pipelines({ params }: { params: Promise<{ factory:
           .
         </p>
 
-        {pipelines.length === 0 && <Empty title="Foreman-driven">This factory has no pipeline; the foreman chooses the path for each work item.</Empty>}
+        {blueprint && (
+          <Section
+            title="Blueprint"
+            description="The factory's own flow, from factory.yaml. Each stage runs its staffed agent; the agent names the edge that holds, or the foreman decides."
+            action={<span className="shrink-0 whitespace-nowrap text-xs text-muted-foreground">{Object.keys(blueprint.stages).length} stages</span>}
+          >
+            <FlowGraph id="blueprint" flow={blueprintFlow(blueprint)} label={`Blueprint of ${f.factory.name}`} />
+            {Object.keys(blueprint.edges ?? {}).length > 0 && (
+              <ul className="mt-3 space-y-1 text-xs text-muted-foreground">
+                {Object.entries(blueprint.edges ?? {}).map(([name, e]) => (
+                  <li key={name}>
+                    <span className="font-medium text-foreground">{e.from}</span> → <span className="font-medium text-foreground">{e.to}</span> when {e.when}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Section>
+        )}
+
+        {pipelines.length === 0 && !blueprint && <Empty title="Foreman-driven">This factory has no pipeline; the foreman chooses the path for each work item.</Empty>}
 
         {pipelines.map(([name, p]) => (
           <Section
@@ -72,6 +94,9 @@ export default async function Pipelines({ params }: { params: Promise<{ factory:
               </div>
             }
           >
+            <div className="mb-4">
+              <FlowGraph id={`pipeline-${name}`} flow={pipelineFlow(p)} label={`Pipeline ${name}`} />
+            </div>
             <ol className="relative">
               {p.stages.map((s, i) => (
                 <StageRow key={s.id} stage={s} index={i} last={i === p.stages.length - 1} gate={s.gate ? (f.gates[s.gate] as Gate | undefined) : undefined} />

@@ -109,3 +109,31 @@ describe("GitHub links and clients on Enterprise Server", () => {
     expect(urls.every((u) => u.startsWith(`${GHE}/api/v3/`))).toBe(true);
   });
 });
+
+describe("GitHubForge.agentAccess: what the sandbox's gh CLI gets", () => {
+  const repos = [{ owner: "acme", name: "web" }];
+  const readToken = async (owner: string, names: string[]) => `ghs_read_${owner}_${names.join("+")}`;
+
+  it("github.com: GH_HOST, GH_TOKEN and api.github.com", async () => {
+    const forge = new GitHubForge({ token: "t", readToken });
+    expect(await forge.agentAccess(repos)).toEqual({ env: { GH_HOST: "github.com", GH_TOKEN: "ghs_read_acme_web" }, hosts: ["api.github.com"] });
+  });
+
+  it("GHE.com: GH_TOKEN for the tenant, and its API host", async () => {
+    const forge = new GitHubForge({ token: "t", readToken, webUrl: "https://octocorp.ghe.com", baseUrl: "https://api.octocorp.ghe.com" });
+    expect(await forge.agentAccess(repos)).toEqual({ env: { GH_HOST: "octocorp.ghe.com", GH_TOKEN: "ghs_read_acme_web" }, hosts: ["api.octocorp.ghe.com"] });
+  });
+
+  it("Enterprise Server: GH_ENTERPRISE_TOKEN, and no extra host", async () => {
+    const forge = new GitHubForge({ token: "t", readToken, baseUrl: `${GHE}/api/v3` });
+    expect(await forge.agentAccess(repos)).toEqual({ env: { GH_HOST: "ghe.example.com", GH_ENTERPRISE_TOKEN: "ghs_read_acme_web" }, hosts: [] });
+  });
+
+  it("only the first repository's owner, and nothing without a read-only token source", async () => {
+    const forge = new GitHubForge({ token: "t", readToken });
+    const two = await forge.agentAccess([...repos, { owner: "acme", name: "api" }, { owner: "other", name: "x" }]);
+    expect(two?.env.GH_TOKEN).toBe("ghs_read_acme_web+api");
+    expect(await new GitHubForge({ token: "ghp_can_write" }).agentAccess(repos)).toBeUndefined();
+    expect(await forge.agentAccess([])).toBeUndefined();
+  });
+});

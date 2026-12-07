@@ -156,7 +156,7 @@ describe("github", () => {
     const read = seen.filter((x) => x.method === "POST" && x.url.endsWith("/app/installations/88/access_tokens")).at(-1)!;
     expect(read.body).toEqual({
       repositories: ["poe-bot", "web"],
-      permissions: { contents: "read", issues: "read", pull_requests: "read", checks: "read", actions: "read", metadata: "read" },
+      permissions: { contents: "read", issues: "read", pull_requests: "read", checks: "read", actions: "read", metadata: "read", vulnerability_alerts: "read" },
     });
   });
 });

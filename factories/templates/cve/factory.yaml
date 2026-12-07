@@ -1,0 +1,12 @@
+schemaVersion: kiln/v1
+name: CVE factory
+alias: cve
+description: Turns Dependabot alerts into tested upgrade pull requests that a person merges
+# The repositories whose Dependabot alerts this factory fixes. Replace with your own.
+repositories:
+  - { owner: acme, name: web-app }
+integrations: [github]
+agentDefaults:
+  harness: { type: claude-code, model: router:by-task }
+  runner: linux-node
+budgets: { perWorkItemUsd: 15, monthlyUsd: 1000 }

@@ -1,0 +1,8 @@
+description: Linux sandbox with Node 22 and pnpm
+backend: docker
+shape: { vcpus: 4, memoryGb: 8 }
+setupCommands:
+  - corepack enable
+  - pnpm install --frozen-lockfile || npm ci
+# The hosts of the cloned repositories, and the GitHub API host for gh, are added by Kiln.
+egress: [registry.npmjs.org]

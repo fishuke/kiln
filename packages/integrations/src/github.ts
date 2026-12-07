@@ -281,9 +281,17 @@ export class HttpGitHubAppAuth implements GitHubAppAuth {
     return this.installationToken(await this.installationForOwner(owner), { repositories: [repo], permissions: { contents: "write", metadata: "read" } });
   }
 
+  /** Read-only, for an agent's CLI tools (gh): never a write permission. */
+  async readToken(owner: string, repos: string[]) {
+    return this.installationToken(await this.installationForOwner(owner), {
+      repositories: repos,
+      permissions: { contents: "read", issues: "read", pull_requests: "read", checks: "read", actions: "read", metadata: "read" },
+    });
+  }
+
   async installationToken(installationId = this.options.installationId, scope?: { repositories: string[]; permissions: Record<string, string> }) {
     if (!installationId) throw new Error("no GitHub App installation id: set GITHUB_APP_INSTALLATION_ID or connect GitHub");
-    const key = scope ? `${installationId}:${scope.repositories.join(",")}` : installationId;
+    const key = scope ? `${installationId}:${scope.repositories.join(",")}:${Object.values(scope.permissions).join(",")}` : installationId;
     const hit = this.cache.get(key);
     if (hit && hit.expiresAt - this.now() > 5 * 60_000) return hit.token;
     const r = await this.app<{ token: string; expires_at: string }>("POST", `/app/installations/${installationId}/access_tokens`, scope);

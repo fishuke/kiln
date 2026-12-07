@@ -1,0 +1,96 @@
+import { FakeGitHubActivity, normalizeGitHubEvents, type IncomingEvent } from "@kiln/integrations";
+import { describe, expect, it, vi } from "vitest";
+import { GitHubPoller } from "./github-poll";
+import { createTestKiln } from "./testing";
+import { FakeClock } from "./types";
+
+// The clock sits at 09:00; the first poll looks back one hour, so 08:30 activity is in range.
+const T = "2026-10-20T08:30:00Z";
+const REVIEW_T = "2026-10-20T08:40:00Z";
+
+function fixtureApi() {
+  return new FakeGitHubActivity({
+    repos: [{ owner: "acme", name: "web" }],
+    issues: [{ number: 1, created_at: T, updated_at: T, title: "A bug", body: "", html_url: "https://github.com/acme/web/issues/1", user: { login: "alice" }, labels: [], assignees: [] }],
+    issueComments: [
+      { id: 101, created_at: T, updated_at: T, body: "@kiln-factory please take this", html_url: "https://github.com/acme/web/issues/1#issuecomment-101", issue_url: "https://api.github.com/repos/acme/web/issues/1", user: { login: "alice" } },
+    ],
+    reviewComments: [
+      { id: 201, created_at: T, updated_at: T, body: "a small nit", path: "a.ts", html_url: "https://github.com/acme/web/pull/2#discussion_r201", pull_request_url: "https://api.github.com/repos/acme/web/pulls/2", user: { login: "bob" } },
+    ],
+    pulls: [{ number: 2, state: "open", created_at: T, updated_at: T, title: "Add thing", body: "", html_url: "https://github.com/acme/web/pull/2", user: { login: "bob" }, head: { ref: "feat", sha: "abc123" }, base: { ref: "main" }, draft: false, labels: [] }],
+    reviews: { 2: [{ id: 301, submitted_at: REVIEW_T, state: "CHANGES_REQUESTED", body: "please fix", user: { login: "bob" } }] },
+  });
+}
+
+describe("GitHub poller", () => {
+  it("emits each issue, pull request, comment and review exactly once, and nothing on an unchanged re-poll", async () => {
+    const { kiln } = createTestKiln({ clock: new FakeClock() });
+    const seen: string[] = [];
+    const poller = new GitHubPoller(kiln, fixtureApi(), { onDelivery: (events: IncomingEvent[]) => seen.push(...events.map((e) => e.event)) });
+
+    await poller.poll();
+    expect([...seen].sort()).toEqual(["issue_commented", "issue_created", "issue_mentioned", "pull_request_commented", "pull_request_opened", "pull_request_review_submitted"]);
+
+    seen.length = 0;
+    await poller.poll();
+    expect(seen).toEqual([]); // the per-stream cursor suppresses the unchanged re-poll
+  });
+
+  it("feeds the same downstream pipeline the webhook uses (routeGitHubMentions + automations.handle)", async () => {
+    const { kiln } = createTestKiln({ clock: new FakeClock() });
+    const route = vi.spyOn(kiln.integrations, "routeGitHubMentions");
+    const handle = vi.spyOn(kiln.automations, "handle");
+    const poller = new GitHubPoller(kiln, fixtureApi());
+
+    await poller.poll();
+    expect(handle).toHaveBeenCalledTimes(5);
+    expect(route).toHaveBeenCalledTimes(5);
+
+    handle.mockClear();
+    await poller.poll();
+    expect(handle).not.toHaveBeenCalled();
+  });
+
+  it("drops a re-delivered event through the delivery dedupe when a webhook and a poll overlap", async () => {
+    const { kiln } = createTestKiln({ clock: new FakeClock() });
+    const poller = new GitHubPoller(kiln, fixtureApi());
+    await poller.poll();
+
+    // The same comment arriving again (e.g. via a webhook) carries the poller's stable delivery id.
+    const again = normalizeGitHubEvents(
+      "issue_comment",
+      { action: "created", repository: { full_name: "acme/web" }, issue: { number: 1 }, comment: { id: 101, body: "@kiln-factory please take this", user: { login: "alice" } }, sender: { login: "alice" } },
+      "poll:gh:issue_comment:101",
+    );
+    const result = await kiln.automations.handle(again);
+    expect(result.duplicate).toBe(true);
+  });
+
+  it("only polls once an interval has elapsed on the injected clock", async () => {
+    const clock = new FakeClock();
+    const { kiln } = createTestKiln({ clock });
+    const api = fixtureApi();
+    const spy = vi.spyOn(api, "repositories");
+    const poller = new GitHubPoller(kiln, api, { intervalMs: 60_000 });
+
+    await poller.tick();
+    await poller.tick(); // too soon: skipped
+    expect(spy).toHaveBeenCalledTimes(1);
+
+    clock.advance(60_000);
+    await poller.tick();
+    expect(spy).toHaveBeenCalledTimes(2);
+  });
+
+  it("honours a configured first-poll look-back window", async () => {
+    // The clock is at 09:00 and the fixture activity is at 08:30. A 10-minute look-back (floor 08:50)
+    // puts it out of range, so nothing is emitted; the default one-hour window would have caught it.
+    const { kiln } = createTestKiln({ clock: new FakeClock() });
+    const seen: string[] = [];
+    const poller = new GitHubPoller(kiln, fixtureApi(), { lookbackMs: 10 * 60_000, onDelivery: (events: IncomingEvent[]) => seen.push(...events.map((e) => e.event)) });
+
+    await poller.poll();
+    expect(seen).toEqual([]);
+  });
+});

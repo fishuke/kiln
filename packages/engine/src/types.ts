@@ -583,4 +583,6 @@ export const C = {
   aliasMaps: "alias_maps",
   /** People's own forge tokens (GitHub user OAuth). Never named secrets; never in a sandbox (ADR-010). */
   personTokens: "person_tokens",
+  /** Per-repository GitHub poll cursors (last-seen update times and ETags) when webhooks can't be delivered (ADR-023). */
+  githubPollCursors: "github_poll_cursors",
 } as const;

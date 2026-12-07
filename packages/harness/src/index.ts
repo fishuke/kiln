@@ -578,6 +578,19 @@ function rateLimitEvent(info: RateLimitInfo): HarnessEvent {
   };
 }
 
+/**
+ * Codex's own Amazon Bedrock providers, for a run that has Bedrock credentials (an API key or access keys) and no
+ * OpenAI key or ChatGPT login: `amazon-bedrock` (Mantle) for an `openai.*` model, else `amazon-bedrock-runtime`
+ * (cross-Region inference profiles such as `global.openai.*`), which has no hosted web search.
+ */
+export function codexProviderArgs(env: Record<string, string>, model?: string): string[] {
+  if (env.OPENAI_API_KEY || env.CODEX_API_KEY || env.CODEX_HOME) return [];
+  if (!env.AWS_BEARER_TOKEN_BEDROCK && !env.AWS_ACCESS_KEY_ID) return [];
+  return model?.startsWith("openai.")
+    ? ["-c", 'model_provider="amazon-bedrock"']
+    : ["-c", 'model_provider="amazon-bedrock-runtime"', "-c", 'web_search="disabled"'];
+}
+
 /** Codex `exec --json`; steering is delivered by resuming the session after the current turn. */
 export class CodexAdapter implements HarnessAdapter {
   readonly type = "codex" as const;
@@ -589,6 +602,7 @@ export class CodexAdapter implements HarnessAdapter {
     const session = new ResumingSession(
       opts,
       (message, resume) => [
+        ...codexProviderArgs(opts.env ?? {}, opts.model),
         "exec",
         ...(resume ? ["resume", "--last"] : []),
         "--json",

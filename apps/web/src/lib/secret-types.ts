@@ -62,7 +62,7 @@ export const SECRET_TYPES: SecretTypeMeta[] = [
   },
   {
     id: "anthropic_bedrock_api_key",
-    label: "Anthropic on Bedrock: API key",
+    label: "Amazon Bedrock (Claude Code, Codex): API key",
     group: "Harness credentials",
     fields: [
       { key: "apiKey", label: "Bedrock API key", secret: true },
@@ -72,7 +72,7 @@ export const SECRET_TYPES: SecretTypeMeta[] = [
   },
   {
     id: "anthropic_bedrock_access_key",
-    label: "Anthropic on Bedrock: access key",
+    label: "Amazon Bedrock (Claude Code, Codex): access key",
     group: "Harness credentials",
     fields: [
       { key: "accessKeyId", label: "Access key ID" },

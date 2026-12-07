@@ -59,9 +59,22 @@ harness:
 | --- | --- |
 | `{ source: secret, secretName: <name> }` | A typed secret (such as `claude_oauth_token` or `anthropic_bedrock_access_key`) gives its provider variables. Otherwise, the secret's value. For Claude Code it is set as `CLAUDE_CODE_OAUTH_TOKEN` when it is a subscription token from `claude setup-token` (it starts with `sk-ant-oat`), and as `ANTHROPIC_API_KEY` otherwise. For Codex it is `OPENAI_API_KEY`. For OpenCode the variable has the secret's name. Add `env: <VARIABLE>` to choose the variable yourself. A missing secret fails the run. |
 | `{ source: worker }` | No credential from Kiln. The harness uses credentials already present on the worker or in the image. |
-| not set | Kiln looks for default secrets, including typed team and personal secrets and the team-managed model keys. Claude Code gets the first of `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY` and Bedrock credentials that is set. Codex gets a [ChatGPT login](#chatgpt-logins) when there is one, else the first of `OPENAI_API_KEY` and `CODEX_API_KEY`. OpenCode gets every one of `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `OPENROUTER_API_KEY` and `GOOGLE_GENERATIVE_AI_API_KEY` that is set. |
+| not set | Kiln looks for default secrets, including typed team and personal secrets and the team-managed model keys. Claude Code gets the first of `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY` and Bedrock credentials that is set. Codex gets a [ChatGPT login](#chatgpt-logins) when there is one, else the first of `OPENAI_API_KEY`, `CODEX_API_KEY` and Bedrock credentials that is set. OpenCode gets every one of `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `OPENROUTER_API_KEY` and `GOOGLE_GENERATIVE_AI_API_KEY` that is set. |
 
 The agent's `secrets` list is passed the same way, one variable per secret. Credentials go only to that run's sandbox, and personal secrets only to runs their owner triggered. Secret values are redacted from run output. See [Secrets, MCP servers and environments](../management/secrets-mcps-environments.md).
+
+## Amazon Bedrock
+
+Claude Code and Codex can both run on Amazon Bedrock. Store a Bedrock API key (`anthropic_bedrock_api_key`) or AWS access keys (`anthropic_bedrock_access_key`) as a team or personal secret, or set the team's `bedrock` model key. Give it a region. Despite the type names, the same secret serves both harnesses.
+
+| Harness | What Kiln does | Model |
+| --- | --- | --- |
+| Claude Code | Sets `CLAUDE_CODE_USE_BEDROCK=1` with the AWS variables. | An alias such as `opus` or `sonnet`, a Claude model ID, or a Bedrock inference profile ID such as `eu.anthropic.claude-sonnet-4-6`. Claude Code picks the inference profile prefix (`eu.`, `us.`) from the region. |
+| Codex | Without an OpenAI key or ChatGPT login, runs Codex with its own Bedrock provider: `amazon-bedrock` (Mantle) for an `openai.*` model, else `amazon-bedrock-runtime` with hosted web search off. | A Mantle ID such as `openai.gpt-6-sol`, or an inference profile ID such as `global.openai.gpt-6-sol`. |
+
+A run with Bedrock credentials may reach `bedrock-runtime.<region>.amazonaws.com`, `bedrock.<region>.amazonaws.com` and `bedrock-mantle.<region>.api.aws` for its region (`AWS_REGION`, else `AWS_DEFAULT_REGION`, else `us-east-1`). You don't add them to the egress allowlist yourself.
+
+The AWS identity needs `bedrock:InvokeModel` and `bedrock:InvokeModelWithResponseStream`, plus `bedrock:ListInferenceProfiles` for Claude Code and `bedrock-mantle:CreateInference` for Mantle. The models must be enabled in the account. Runs get only the credentials you store: a sandbox can't use the server's own AWS role.
 
 ## ChatGPT logins
 

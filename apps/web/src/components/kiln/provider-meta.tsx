@@ -21,7 +21,7 @@ export function VercelIcon({ className }: { className?: string }) {
 
 /** Accounts a person can link so Kiln recognizes them in other tools. */
 export const LINK_META: Record<string, { name: string; icon: IconC; idLabel: string; idHint: string; handle?: string }> = {
-  github: { name: "GitHub", icon: GitHubIcon, idLabel: "GitHub user id", idHint: "Numeric id from api.github.com/users/<login>", handle: "Username" },
+  github: { name: "GitHub", icon: GitHubIcon, idLabel: "GitHub user id", idHint: "Numeric id from <GitHub API>/users/<login>", handle: "Username" },
   gitlab: { name: "GitLab", icon: GitLabIcon, idLabel: "GitLab user id", idHint: "From your GitLab profile", handle: "Username" },
   slack: { name: "Slack", icon: SlackIcon, idLabel: "Slack member ID", idHint: "Profile › ⋯ › Copy member ID, e.g. U024BE7LH" },
   discord: { name: "Discord", icon: DiscordIcon, idLabel: "Discord user ID", idHint: "Developer mode › right-click your name › Copy User ID", handle: "Username" },

@@ -23,6 +23,15 @@ export const BUILTIN_MCP_SERVERS: Record<BuiltinMcp, ServerShape & { description
   discord: { description: "Discord channels", command: "npx", args: ["-y", "mcp-discord"], env: { DISCORD_TOKEN: "{{DISCORD_BOT_TOKEN}}" } },
 };
 
+/**
+ * GitHub's hosted MCP server for a GitHub web host: api.githubcopilot.com for github.com, and
+ * copilot-api.<sub>.ghe.com for a GHE.com tenant. Enterprise Server has no hosted endpoint, so it keeps the default.
+ */
+export function githubMcpUrl(githubUrl?: string): string {
+  const tenant = githubUrl ? /^https:\/\/([a-z0-9-]+)\.ghe\.com\/?$/i.exec(githubUrl) : null;
+  return tenant ? `https://copilot-api.${tenant[1]}.ghe.com/mcp` : BUILTIN_MCP_SERVERS.github.url!;
+}
+
 const PLACEHOLDER = /\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}/g;
 
 export function placeholders(s: ServerShape): string[] {
@@ -35,6 +44,13 @@ const NAME = /^[a-z0-9][a-z0-9-_]{0,62}$/;
 /** "MCPs and apps": team-wide MCP server configs that agents reference by id or name. */
 export class McpRegistry {
   constructor(private readonly k: Kiln) {}
+
+  /** A built-in server's shape; GitHub's follows the configured GitHub host. */
+  private builtin(id: string): (ServerShape & { description: string }) | undefined {
+    if (!(BUILTIN_MCP as readonly string[]).includes(id)) return undefined;
+    const s = BUILTIN_MCP_SERVERS[id as BuiltinMcp];
+    return id === "github" ? { ...s, url: githubMcpUrl(this.k.options.githubUrl) } : s;
+  }
 
   list(teamId: string): McpServer[] {
     return this.k.store.list<McpServer>(P.mcpServers, (s) => s.teamId === teamId).sort((a, b) => a.name.localeCompare(b.name));
@@ -129,7 +145,7 @@ export class McpRegistry {
     const skipped: string[] = [];
     for (const raw of refs) {
       const ref = raw.replace(/^kiln:/, "");
-      const builtin = (BUILTIN_MCP as readonly string[]).includes(ref) ? BUILTIN_MCP_SERVERS[ref as BuiltinMcp] : undefined;
+      const builtin = this.builtin(ref);
       const custom = !builtin && teamId ? this.get(teamId, ref) : undefined;
       const shape: (ServerShape & { mode?: McpServer["mode"] }) | undefined = builtin ? { ...builtin, mode: "managed" } : custom;
       if (!shape) {
@@ -213,7 +229,7 @@ export class McpRegistry {
     }
     for (const raw of refs) {
       const ref = raw.replace(/^kiln:/, "");
-      const shape = (BUILTIN_MCP as readonly string[]).includes(ref) ? BUILTIN_MCP_SERVERS[ref as BuiltinMcp] : teamId ? this.get(teamId, ref) : undefined;
+      const shape = this.builtin(ref) ?? (teamId ? this.get(teamId, ref) : undefined);
       if (!shape) continue;
       const values = placeholders(shape).map((n) => secrets.get(n));
       if (values.some((v) => v === undefined)) continue;

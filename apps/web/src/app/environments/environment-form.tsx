@@ -16,6 +16,8 @@ import { cn } from "@/lib/utils";
 import { deleteEnvironment, saveEnvironment } from "./actions";
 
 const REPO = /^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)$/;
+/** `owner/name` from what was typed: also a repository URL on any GitHub host (github.com, GHE.com, Enterprise Server). */
+const repoPath = (draft: string) => draft.trim().replace(/^https?:\/\/[^/]+\//, "").replace(/\.git$/, "").replace(/\/$/, "");
 
 export function EnvironmentForm({ env, secrets, canEdit }: { env?: EnvironmentTemplate; secrets: string[]; canEdit: boolean }) {
   const router = useRouter();
@@ -27,18 +29,18 @@ export function EnvironmentForm({ env, secrets, canEdit }: { env?: EnvironmentTe
   const [repoDraft, setRepoDraft] = useState("");
   const [commands, setCommands] = useState<string[]>(env?.setupCommands.length ? env.setupCommands : [""]);
   const [chosen, setChosen] = useState<string[]>(env?.secrets ?? []);
-  const repoOk = !repoDraft || REPO.test(repoDraft.trim());
+  const repoOk = !repoDraft || REPO.test(repoPath(repoDraft));
   const valid = canEdit && name.trim().length > 0 && repoOk;
 
   const addRepo = () => {
-    const m = REPO.exec(repoDraft.trim().replace(/^https?:\/\/github\.com\//, "").replace(/\.git$/, ""));
+    const m = REPO.exec(repoPath(repoDraft));
     if (!m) return;
     if (!repos.some((r) => r.owner === m[1] && r.name === m[2])) setRepos([...repos, { owner: m[1]!, name: m[2]! }]);
     setRepoDraft("");
   };
 
   const save = () => {
-    const pendingRepo = REPO.exec(repoDraft.trim());
+    const pendingRepo = REPO.exec(repoPath(repoDraft));
     const allRepos = pendingRepo && !repos.some((r) => r.owner === pendingRepo[1] && r.name === pendingRepo[2]) ? [...repos, { owner: pendingRepo[1]!, name: pendingRepo[2]! }] : repos;
     return run(() => saveEnvironment(env?.id, { name, image, description, repos: allRepos, setupCommands: commands, secrets: chosen }), { onSuccess: () => router.push("/environments") });
   };

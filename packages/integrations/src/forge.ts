@@ -522,14 +522,31 @@ type Fetch = typeof fetch;
 
 const trimSlash = (url: string) => url.replace(/\/+$/, "");
 
+/** A GHE.com (data residency) tenant: `https://<subdomain>.ghe.com`, whose API is `https://api.<subdomain>.ghe.com`. */
+const GHE_COM_WEB = /^https:\/\/(?!api\.)([a-z0-9-]+)\.ghe\.com$/i;
+const GHE_COM_API = /^https:\/\/api\.([a-z0-9-]+)\.ghe\.com$/i;
+
 /**
- * The web host and REST API of a GitHub: github.com (api.github.com) by default, or a GitHub
- * Enterprise Server, whose API lives under `<host>/api/v3`. Either one is derived from the other.
+ * The web host and REST API of a GitHub: github.com (api.github.com) by default; a GHE.com tenant
+ * (`<sub>.ghe.com`, API `api.<sub>.ghe.com`); or a GitHub Enterprise Server, whose API lives under
+ * `<host>/api/v3`. Either one is derived from the other.
  */
 export function githubHosts(input: { web?: string; api?: string } = {}): { web: string; api: string } {
   const api = input.api ? trimSlash(input.api) : undefined;
-  const web = input.web ? trimSlash(input.web) : api && api !== "https://api.github.com" ? api.replace(/\/api\/v3$/, "") : "https://github.com";
-  return { web, api: api ?? (web === "https://github.com" ? "https://api.github.com" : `${web}/api/v3`) };
+  const web = input.web ? trimSlash(input.web) : api ? webOf(api) : "https://github.com";
+  return { web, api: api ?? apiOf(web) };
+}
+
+function webOf(api: string) {
+  if (api === "https://api.github.com") return "https://github.com";
+  const tenant = GHE_COM_API.exec(api);
+  return tenant ? `https://${tenant[1]}.ghe.com` : api.replace(/\/api\/v3$/, "");
+}
+
+function apiOf(web: string) {
+  if (web === "https://github.com") return "https://api.github.com";
+  const tenant = GHE_COM_WEB.exec(web);
+  return tenant ? `https://api.${tenant[1]}.ghe.com` : `${web}/api/v3`;
 }
 
 /** GitHub REST v3. Tokens come from the secrets broker and are scoped to kiln/* branches. */

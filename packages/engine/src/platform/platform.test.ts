@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { createTestKiln, sampleTree, waitFor } from "../testing";
 import { FakeClock } from "../types";
 import { BudgetExceededError, FakeMcpProbe, resolveAccess } from "./index";
+import { githubMcpUrl } from "./mcp";
 
 const pw = "correct horse battery";
 
@@ -232,6 +233,17 @@ describe("MCP servers and environments", () => {
     ]);
     expect(seen[0]!.env).toMatchObject({ SENTRY_TOKEN: "sentry-secret" });
     expect(kiln.runs.events(run.id).filter((e) => e.type === "mcp_skipped").map((e) => e.text)).toEqual(["github: missing secret GITHUB_MCP_TOKEN", "nope: unknown MCP server"]);
+  });
+
+  it("points the built-in GitHub MCP server at the GHE.com tenant's endpoint", () => {
+    expect(githubMcpUrl()).toBe("https://api.githubcopilot.com/mcp/");
+    expect(githubMcpUrl("https://github.com")).toBe("https://api.githubcopilot.com/mcp/");
+    expect(githubMcpUrl("https://octocorp.ghe.com")).toBe("https://copilot-api.octocorp.ghe.com/mcp");
+    const { kiln } = createTestKiln({ githubUrl: "https://octocorp.ghe.com" });
+    const team = kiln.teams.ensureDefaultTeam();
+    kiln.vault.set({ scope: "team", owner: team.id, name: "GITHUB_MCP_TOKEN", value: "ghp_x" }, "a");
+    const { servers } = kiln.mcp.resolve(team.id, ["github"], kiln.vault.resolver({ teamId: team.id }));
+    expect(servers).toEqual([{ name: "github", url: "https://copilot-api.octocorp.ghe.com/mcp", headers: { Authorization: "Bearer ghp_x" } }]);
   });
 
   it("tests MCP servers for the team, a factory or one agent with the same check (#44)", async () => {

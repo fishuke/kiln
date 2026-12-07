@@ -5,7 +5,7 @@ import { FakeProvider, heuristicRule, type FakeRule } from "@kiln/decide";
 import { treeSha, type ResolvedAgent } from "@kiln/definitions";
 import { FakeHarness, type HarnessAdapter, type StartOptions } from "@kiln/harness";
 import { FakeForge } from "@kiln/integrations";
-import type { SandboxProvider } from "@kiln/sandbox";
+import type { SandboxProvider, SandboxSpec } from "@kiln/sandbox";
 import { FakeSandboxProvider } from "@kiln/sandbox/testing";
 import { describe, expect, it } from "vitest";
 import { classifyError, KilnError } from "./errors";
@@ -1308,6 +1308,33 @@ describe("forge credentials for sandboxes", () => {
     expect(seen).toContain("ghs_scoped_secret_token");
     expect(run.summary).not.toContain("ghs_scoped_secret_token");
     expect(JSON.stringify(kiln.runs.events(run.id))).not.toContain("ghs_scoped_secret_token");
+  });
+});
+
+describe("forge access for the agent's CLI tools", () => {
+  it("passes the forge's read-only env to the harness and its API hosts to the sandbox's egress", async () => {
+    const sandboxes = new FakeSandboxProvider();
+    const specs: SandboxSpec[] = [];
+    const create = sandboxes.create.bind(sandboxes);
+    sandboxes.create = (spec) => (specs.push(spec), create(spec));
+    const harness = new FakeHarness(async () => ({ summary: "done" }));
+    const { kiln, forge } = createTestKiln({ harness: () => harness, sandboxes: { docker: sandboxes } });
+    const f = forge as unknown as { agentAccess?: (repos: unknown[]) => Promise<{ env: Record<string, string>; hosts: string[] }> };
+    f.agentAccess = async () => ({ env: { GH_HOST: "octocorp.ghe.com", GH_TOKEN: "ghs_read_only" }, hosts: ["api.octocorp.ghe.com"] });
+    await kiln.runs.execute({ factory: "webapp", sha: kiln.defs.require("webapp").appliedSha!, agent: "implement", prompt: "build", push: false });
+    expect(harness.started[0]!.env).toMatchObject({ GH_HOST: "octocorp.ghe.com", GH_TOKEN: "ghs_read_only" });
+    expect(specs[0]!.runner.egress).toContain("api.octocorp.ghe.com");
+  });
+
+  it("runs without it when the forge cannot give it", async () => {
+    const harness = new FakeHarness(async () => ({ summary: "done" }));
+    const { kiln, forge } = createTestKiln({ harness: () => harness });
+    (forge as unknown as { agentAccess?: () => Promise<never> }).agentAccess = async () => {
+      throw new Error("no installation");
+    };
+    const run = await kiln.runs.execute({ factory: "webapp", sha: kiln.defs.require("webapp").appliedSha!, agent: "implement", prompt: "build", push: false });
+    expect(run.status).toBe("succeeded");
+    expect(harness.started[0]!.env?.GH_TOKEN).toBeUndefined();
   });
 });
 

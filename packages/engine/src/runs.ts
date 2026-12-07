@@ -887,6 +887,7 @@ export class RunService {
     const runner = withBedrockEgress(p.runner, agentEnv.env);
     const provided = await this.k.options.workspaces?.acquire(run, run.parentRunId ? this.get(run.parentRunId) : undefined);
     const kept = !provided && input.session ? this.takeSession(input.session.key) : undefined;
+    const access = await this.agentAccess(run.id, repos);
     if (kept) sandbox = kept.sandbox;
     else if (provided) {
       // Someone else's sandbox: this run's guard still decides its agent's commands.
@@ -895,7 +896,7 @@ export class RunService {
     } else {
       sandbox = await provider.create({
         registryAuth: p.registryAuth,
-        runner,
+        runner: access?.hosts.length ? { ...runner, egress: [...new Set([...runner.egress, ...access.hosts])] } : runner,
         repos: await Promise.all(repos.map(async (r) => ({ name: r.name, url: this.k.integrations.forgeFor(r).cloneUrl(r, await this.cloneToken(run.id, r, token)) }))),
         env: { KILN_RUN_ID: run.id },
         labels: { "kiln.dev/run": run.id, "kiln.dev/factory": input.factory },
@@ -971,7 +972,7 @@ export class RunService {
       skills,
       mcpServers: agentEnv.mcpServers,
       guardUrl: this.kilnUrl && !unguarded ? `${this.kilnUrl}/api/v1/guard` : undefined,
-      env: { ...agentEnv.env, ...this.runEnv(run, input, agent.agentType, token) },
+      env: { ...agentEnv.env, ...access?.env, ...this.runEnv(run, input, agent.agentType, token) },
       // Only a kept sandbox still has the harness's session files to resume from.
       ...(kept && input.session?.resume ? { resume: input.session.resume } : {}),
       ...(agent.harness.reasoningLevel ? { effort: agent.harness.reasoningLevel } : {}),
@@ -1187,6 +1188,20 @@ export class RunService {
   }
 
   /** The forge's sandbox credential for a repository (GitHub: repo-scoped, an hour), else the run token. */
+  /** Read-only forge credentials for the agent's CLI tools (gh) and the API hosts they need; none if the forge can't give them. */
+  private async agentAccess(runId: string, repos: RepoRef[]) {
+    if (!repos[0]) return undefined;
+    try {
+      const access = await this.k.integrations.forgeFor(repos[0]).agentAccess?.(repos);
+      // Tokens are redacted from the run's output like the clone token.
+      if (access) for (const [k, v] of Object.entries(access.env)) if (k.endsWith("TOKEN")) this.forgeTokens.set(runId, [...(this.forgeTokens.get(runId) ?? []), v]);
+      return access;
+    } catch (err) {
+      this.k.audit("kiln", "forge.agent_access_failed", runId, { error: err instanceof Error ? err.message : String(err) });
+      return undefined;
+    }
+  }
+
   private async cloneToken(runId: string, repo: RepoRef, runToken: string) {
     const t = await this.k.integrations.forgeFor(repo).sandboxToken?.(repo);
     if (!t) return runToken;

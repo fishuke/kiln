@@ -348,6 +348,7 @@ function appForge(apps: () => HttpGitHubAppAuth[], hosts: { baseUrl: string; web
       return owner ? (await forOwner(owner)).tokenForOwner(owner) : apps()[0]!.installationToken();
     },
     sandboxToken: async (repo) => (await forOwner(repo.owner)).repoToken(repo.owner, repo.name),
+    readToken: async (owner, repos) => (await forOwner(owner)).readToken(owner, repos),
     repositories: async () => (await Promise.all(apps().map((a) => a.repositories()))).flat(),
   });
 }

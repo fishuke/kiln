@@ -223,7 +223,7 @@ function ConfigureSheet({ row, publicUrl, canAdmin, connectionsApi, githubApps, 
               {githubApps.map((a) => (
                 <li key={a.slug} className="flex items-center justify-between gap-3 px-3 py-2">
                   <span className="min-w-0">
-                    <a href={`https://github.com/apps/${a.slug}`} target="_blank" rel="noreferrer" className="font-medium hover:underline">
+                    <a href={a.installUrl.replace(/\/installations\/new.*$/, "")} target="_blank" rel="noreferrer" className="font-medium hover:underline">
                       {a.slug}
                     </a>
                     <span className="block text-xs text-muted-foreground">{a.owner ? `Owned by ${a.owner}` : ""}{a.installationId ? " · installed" : " · not installed yet"}</span>

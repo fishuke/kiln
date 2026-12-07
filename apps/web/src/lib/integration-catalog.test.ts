@@ -19,6 +19,8 @@ describe("integration catalog", () => {
   it("falls back to the server summary", () => {
     expect(integrationState(spec("github"), undefined, { ...legacy, forge: "github" })).toBe("env");
     expect(integrationState(spec("slack"), undefined, { ...legacy, chat: "slack" })).toBe("env");
+    expect(integrationState(spec("jira"), undefined, { ...legacy, tracker: "jira" })).toBe("env");
+    expect(integrationState(spec("jira"), undefined, legacy)).toBe("off");
     expect(integrationState(spec("linear"), undefined, legacy)).toBe("off");
     expect(integrationState(spec("github"), undefined, undefined)).toBe("off");
   });

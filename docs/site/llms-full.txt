@@ -4648,7 +4648,7 @@ integrations:
     jira: { projects: [ENG] }
 ```
 
-For the tracker features below (comments, states, planning), Kiln reads `JIRA_BASE_URL`, `JIRA_EMAIL`, `JIRA_API_TOKEN` and `JIRA_PROJECT_KEY` and calls Jira's REST API v3 with basic auth. With `JIRA_CLOUD_ID` and `JIRA_ACCESS_TOKEN` (or the OAuth connection), Kiln can also comment, transition and change labels through the Atlassian API.
+For the tracker features below (comments, states, planning), Kiln reads `JIRA_BASE_URL`, `JIRA_API_TOKEN`, `JIRA_PROJECT_KEY` and optionally `JIRA_EMAIL` and `JIRA_BROWSE_BASE_URL`, and calls Jira's REST API v3. The auth depends on the credential: with `JIRA_EMAIL` set, Kiln uses basic auth (`email:token`) against the site in `JIRA_BASE_URL`; with no email, the token is sent as a Bearer, so point `JIRA_BASE_URL` at the `https://api.atlassian.com/ex/jira/<cloudId>` gateway and set `JIRA_BROWSE_BASE_URL` to the site (e.g. `https://your-site.atlassian.net`) for issue links. A service-account API token is a Bearer token for the gateway, so leave `JIRA_EMAIL` unset for one. With `JIRA_CLOUD_ID` and `JIRA_ACCESS_TOKEN` (or the OAuth connection), Kiln can also comment, transition and change labels through the Atlassian API.
 
 ## Starting work
 

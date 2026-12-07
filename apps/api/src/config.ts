@@ -111,7 +111,7 @@ export function kilnFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfig 
   const tracker = env.LINEAR_API_KEY && env.LINEAR_TEAM_ID
     ? new LinearTracker({ apiKey: env.LINEAR_API_KEY, teamId: env.LINEAR_TEAM_ID })
     : env.JIRA_BASE_URL && env.JIRA_API_TOKEN
-      ? new JiraTracker({ baseUrl: env.JIRA_BASE_URL, email: env.JIRA_EMAIL ?? "", apiToken: env.JIRA_API_TOKEN, projectKey: env.JIRA_PROJECT_KEY ?? "KIL" })
+      ? new JiraTracker({ baseUrl: env.JIRA_BASE_URL, email: env.JIRA_EMAIL || undefined, apiToken: env.JIRA_API_TOKEN, projectKey: env.JIRA_PROJECT_KEY ?? "KIL", browseBaseUrl: env.JIRA_BROWSE_BASE_URL })
       : new FakeTracker("linear");
   const chat = env.SLACK_BOT_TOKEN ? new SlackChat({ botToken: env.SLACK_BOT_TOKEN }) : new FakeChat();
 

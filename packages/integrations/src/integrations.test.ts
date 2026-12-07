@@ -131,6 +131,25 @@ describe("trackers and chat", () => {
     expect(seen[0]!.body.fields.description.content).toHaveLength(2);
   });
 
+  it("authenticates Jira with Bearer when no email (service-account token) and Basic with one", async () => {
+    const hdr: { authorization?: string; acceptLanguage?: string }[] = [];
+    const issueJson = { id: "1", key: "ENG-1", fields: { summary: "T", status: { statusCategory: { key: "new" } }, labels: [] } };
+    const capture: any = (_url: string, init: any) => {
+      hdr.push({ authorization: init.headers.authorization, acceptLanguage: init.headers["accept-language"] });
+      return Promise.resolve({ ok: true, status: 200, json: async () => issueJson });
+    };
+    const base = { baseUrl: "https://api.atlassian.com/ex/jira/CID", apiToken: "tok", projectKey: "ENG", browseBaseUrl: "https://acme.atlassian.net", fetch: capture };
+
+    // No email: Bearer token against the gateway, English status names, site-based browse link.
+    const issue = await new JiraTracker({ ...base }).getIssue("ENG-1");
+    expect(hdr[0]).toEqual({ authorization: "Bearer tok", acceptLanguage: "en" });
+    expect(issue?.url).toBe("https://acme.atlassian.net/browse/ENG-1");
+
+    // With an email: Basic auth, unchanged behaviour.
+    await new JiraTracker({ ...base, email: "a@acme.test" }).getIssue("ENG-1");
+    expect(hdr[1]!.authorization).toBe(`Basic ${Buffer.from("a@acme.test:tok").toString("base64")}`);
+  });
+
   it("posts to a Slack thread", async () => {
     const seen: { url: string; method: string; body?: any }[] = [];
     const slack = new SlackChat({ botToken: "x", fetch: fakeFetch({ "chat.postMessage": { ok: true, ts: "1.2" } }, seen) });

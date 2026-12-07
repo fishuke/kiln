@@ -29,6 +29,31 @@ describe("githubHosts", () => {
   });
 });
 
+describe("githubHosts on GHE.com (data residency)", () => {
+  const WEB = "https://octocorp.ghe.com";
+  const API = "https://api.octocorp.ghe.com";
+
+  it("derives api.<subdomain>.ghe.com from the web host", () => {
+    expect(githubHosts({ web: `${WEB}/` })).toEqual({ web: WEB, api: API });
+  });
+
+  it("derives the web host from api.<subdomain>.ghe.com", () => {
+    expect(githubHosts({ api: `${API}/` })).toEqual({ web: WEB, api: API });
+  });
+
+  it("keeps both when both are set", () => {
+    expect(githubHosts({ web: WEB, api: API })).toEqual({ web: WEB, api: API });
+  });
+
+  it("clones from the tenant and calls its API", async () => {
+    const { urls, fetch } = recorder();
+    const forge = new GitHubForge({ token: "t", webUrl: WEB, baseUrl: githubHosts({ web: WEB }).api, fetch });
+    expect(forge.cloneUrl({ owner: "acme", name: "web" }, "tok")).toBe("https://x-access-token:tok@octocorp.ghe.com/acme/web.git");
+    await forge.defaultBranch({ owner: "acme", name: "web" });
+    expect(urls).toEqual([`${API}/repos/acme/web`]);
+  });
+});
+
 describe("GitHubForge on GitHub Enterprise Server", () => {
   const repo = { owner: "acme", name: "web" };
 

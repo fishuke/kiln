@@ -306,9 +306,18 @@ export function githubOAuthUrl(input: { clientId: string; redirectUri: string; s
   return `${input.baseUrl ?? "https://github.com"}/login/oauth/authorize?${q}`;
 }
 
-/** Where an app is installed; `webUrl` is the GitHub host (default https://github.com). */
-export function githubAppInstallUrl(appSlug: string, state: string, webUrl = "https://github.com") {
-  return `${webUrl.replace(/\/+$/, "")}/apps/${appSlug}/installations/new?state=${encodeURIComponent(state)}`;
+/**
+ * Where an app is installed; `webUrl` is the GitHub host (default https://github.com). GitHub
+ * Enterprise (ghe.com and GitHub Enterprise Server) scopes an app's pages by owner —
+ * `/apps/<owner>/<slug>` — whereas github.com uses a bare `/apps/<slug>` (slugs are globally unique
+ * there, so an owner segment 404s). `owner` is the app's owner login from the stored app; `state` is
+ * dropped from the query when empty (a plain "manage installations" link carries none).
+ */
+export function githubAppInstallUrl(owner: string | undefined, appSlug: string, state: string, webUrl = "https://github.com") {
+  const base = webUrl.replace(/\/+$/, "");
+  const path = base === "https://github.com" || !owner ? `/apps/${appSlug}` : `/apps/${encodeURIComponent(owner)}/${appSlug}`;
+  const query = state ? `?state=${encodeURIComponent(state)}` : "";
+  return `${base}${path}/installations/new${query}`;
 }
 
 /** `webUrl`/`apiUrl`: a GitHub Enterprise Server (default github.com / api.github.com). */
@@ -338,7 +347,7 @@ export interface GitHubManifestClient {
  * The app Kiln asks GitHub to create: the permissions agents and reviews need, every event
  * automations listen to, webhooks to the API, and a setup URL that brings the installation back.
  */
-export function githubAppManifest(input: { name: string; publicUrl: string; webUrl: string }) {
+export function githubAppManifest(input: { name: string; publicUrl: string; webUrl: string; githubUrl?: string }) {
   const api = input.publicUrl.replace(/\/$/, "");
   return {
     name: input.name.slice(0, 34),
@@ -348,7 +357,10 @@ export function githubAppManifest(input: { name: string; publicUrl: string; webU
     setup_url: `${api}/oauth/github/app/installed`,
     callback_urls: [`${api}/api/v1/auth/github/callback`],
     setup_on_update: true,
-    public: false,
+    // GitHub Enterprise (GHE.com and Enterprise Server) rejects a private manifest that requests org-level
+    // permissions (members) with "Public cannot be private"; there "public" means installable by other
+    // accounts of the same enterprise. On github.com the app stays private to its owner.
+    public: Boolean(input.githubUrl) && input.githubUrl!.replace(/\/+$/, "") !== "https://github.com",
     default_permissions: { contents: "write", issues: "write", pull_requests: "write", checks: "write", statuses: "read", actions: "read", metadata: "read", members: "read" },
     default_events: ["issues", "issue_comment", "pull_request", "pull_request_review", "pull_request_review_comment", "check_suite", "check_run", "status", "workflow_run", "push"],
   };

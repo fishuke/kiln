@@ -158,11 +158,11 @@ describe("secrets", () => {
   it("GitHub App links point at the configured GitHub host (Enterprise Server), github.com by default", async () => {
     const make = (githubUrl?: string) => {
       const { kiln } = createTestKiln({ secretKey: "k".repeat(32), publicUrl: "https://kiln.test", githubUrl });
-      kiln.store.put("github_app", { id: "kiln", sealed: kiln.vault.seal({ appId: "1", slug: "kiln", privateKey: "pem", webhookSecret: "whsec" }), slug: "kiln", appId: "1", createdBy: "a", createdAt: "2026-01-01T00:00:00.000Z" });
+      kiln.store.put("github_app", { id: "kiln", sealed: kiln.vault.seal({ appId: "1", slug: "kiln", privateKey: "pem", webhookSecret: "whsec", owner: "acme" }), slug: "kiln", appId: "1", owner: "acme", createdBy: "a", createdAt: "2026-01-01T00:00:00.000Z" });
       return kiln;
     };
     const ghe = make("https://ghe.example.com/");
-    expect(ghe.githubApp.info()?.installUrl).toBe("https://ghe.example.com/apps/kiln/installations/new");
+    expect(ghe.githubApp.info()?.installUrl).toBe("https://ghe.example.com/apps/acme/kiln/installations/new");
     expect(ghe.githubApp.start("a", { org: "acme" }).action).toMatch(/^https:\/\/ghe\.example\.com\/organizations\/acme\/settings\/apps\/new\?/);
     expect(make().githubApp.info()?.installUrl).toBe("https://github.com/apps/kiln/installations/new");
   });

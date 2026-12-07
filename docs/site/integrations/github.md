@@ -47,7 +47,7 @@ Set `GITHUB_URL` to your server's web address, for example `GITHUB_URL=https://g
 
 GitHub Enterprise Cloud with data residency works the same way: set `GITHUB_URL=https://acme.ghe.com` and Kiln calls its API at `https://api.acme.ghe.com`. Organizations on github.com need no setting. On GHE.com the built-in `github` MCP server uses the tenant's endpoint, `https://copilot-api.acme.ghe.com/mcp`. Enterprise Server has no hosted MCP endpoint; add the self-run `github-mcp-server` with `GITHUB_HOST` as a team MCP server instead. Without `GITHUB_URL`, Kiln uses github.com.
 
-Create the app (or token) on that server, not on github.com. With the egress proxy, add the server's host to `KILN_EGRESS_ALLOW` so sandboxes can clone and push.
+Create the app (or token) on that server, not on github.com. On GitHub Enterprise an app's pages live under its owner (`/apps/<owner>/<slug>`), so Kiln links there; an app created from Kiln knows its owner, and one set up by hand needs `GITHUB_APP_OWNER` too. GitHub Enterprise refuses a private app that asks for organization permissions, so the app Kiln creates there is public, which means other accounts in your enterprise can install it. With the egress proxy, add the server's host to `KILN_EGRESS_ALLOW` so sandboxes can clone and push.
 
 ## Mention the factory
 

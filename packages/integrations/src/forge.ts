@@ -83,6 +83,11 @@ export interface Forge {
   cloneUrl(repo: RepoRef, token?: string): string;
   /** A short-lived credential a sandbox clones and pushes this repository with (GitHub: a repo-scoped installation token). */
   sandboxToken?(repo: RepoRef): Promise<string | undefined>;
+  /**
+   * What a sandbox's CLI tools (gh) get for these repositories: read-only credentials as env, and
+   * API hosts the sandbox must reach besides the clone host. Undefined when the forge has none to give.
+   */
+  agentAccess?(repos: RepoRef[]): Promise<{ env: Record<string, string>; hosts: string[] } | undefined>;
   openPullRequest(input: {
     repo: RepoRef;
     head: string;
@@ -561,6 +566,8 @@ export class GitHubForge implements Forge {
     private readonly options: {
       token: string | ((path: string) => Promise<string> | string);
       sandboxToken?: (repo: RepoRef) => Promise<string>;
+      /** A read-only token for an owner's repositories, for the agent's gh CLI (GitHub Apps only). */
+      readToken?: (owner: string, repos: string[]) => Promise<string>;
       /** Every repository the credentials can reach, for pickers (GitHub Apps: across their installations). */
       repositories?: () => Promise<{ owner: string; name: string }[]>;
       /** REST API root (default https://api.github.com; GitHub Enterprise Server: `<host>/api/v3`). */
@@ -577,6 +584,19 @@ export class GitHubForge implements Forge {
 
   async listRepositories(): Promise<{ owner: string; name: string }[]> {
     return this.options.repositories ? this.options.repositories() : [];
+  }
+
+  async agentAccess(repos: RepoRef[]): Promise<{ env: Record<string, string>; hosts: string[] } | undefined> {
+    const owner = repos[0]?.owner;
+    if (!owner || !this.options.readToken) return undefined;
+    const names = repos.filter((r) => r.owner === owner).map((r) => r.name);
+    const token = await this.options.readToken(owner, names);
+    const { web, api } = this.hosts();
+    const host = new URL(web).hostname;
+    const apiHost = new URL(api).hostname;
+    // gh reads GH_TOKEN for github.com and *.ghe.com, GH_ENTERPRISE_TOKEN for Enterprise Server.
+    const tokenVar = host === "github.com" || host.endsWith(".ghe.com") ? "GH_TOKEN" : "GH_ENTERPRISE_TOKEN";
+    return { env: { GH_HOST: host, [tokenVar]: token }, hosts: apiHost === host ? [] : [apiHost] };
   }
 
   async sandboxToken(repo: RepoRef): Promise<string | undefined> {

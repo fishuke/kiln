@@ -544,6 +544,33 @@ describe("fake harness", () => {
   });
 });
 
+describe("codex on Amazon Bedrock", () => {
+  const bedrock = { AWS_BEARER_TOKEN_BEDROCK: "bedrock-key", AWS_REGION: "eu-central-1", CLAUDE_CODE_USE_BEDROCK: "1" };
+
+  it("uses the Bedrock Runtime provider, without hosted web search, when it has Bedrock credentials and no OpenAI key", async () => {
+    const { sandbox, spawned } = scriptedSandbox();
+    const session = await new CodexAdapter().start({ ...base, model: "global.openai.gpt-6-sol", sandbox, env: bedrock });
+    await collect(session.events);
+    expect(spawned[0]!.slice(0, 6)).toEqual(["codex", "-c", 'model_provider="amazon-bedrock-runtime"', "-c", 'web_search="disabled"', "exec"]);
+  });
+
+  it("uses the Mantle provider for an openai.* model", async () => {
+    const { sandbox, spawned } = scriptedSandbox();
+    const session = await new CodexAdapter().start({ ...base, model: "openai.gpt-6-sol", sandbox, env: { AWS_ACCESS_KEY_ID: "AKIAEXAMPLE", AWS_SECRET_ACCESS_KEY: "s", AWS_REGION: "us-east-1" } });
+    await collect(session.events);
+    expect(spawned[0]!.slice(0, 4)).toEqual(["codex", "-c", 'model_provider="amazon-bedrock"', "exec"]);
+  });
+
+  it("keeps OpenAI when an OpenAI key or a ChatGPT login is there too", async () => {
+    for (const env of [{ ...bedrock, OPENAI_API_KEY: "sk-x" }, { ...bedrock, CODEX_HOME: "/tmp/codex-login" }]) {
+      const { sandbox, spawned } = scriptedSandbox();
+      const session = await new CodexAdapter().start({ ...base, sandbox, env });
+      await collect(session.events);
+      expect(spawned[0]![1]).toBe("exec");
+    }
+  });
+});
+
 describe("codex with a ChatGPT login", () => {
   const now = new Date("2026-10-20T18:00:00.000Z");
 

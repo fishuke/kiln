@@ -197,6 +197,16 @@ describe("secrets", () => {
     const env = kiln.runs.credentials("claude-code", { secrets: [], harness: { type: "claude-code" } }, { teamId: team.id });
     expect(env).toMatchObject({ AWS_ACCESS_KEY_ID: "AKIAEXAMPLE", AWS_REGION: "eu-north-1", CLAUDE_CODE_USE_BEDROCK: "1" });
   });
+
+  it("gives Codex Bedrock credentials when there is no OpenAI key, and the OpenAI key when there is", () => {
+    const { kiln } = createTestKiln();
+    const team = kiln.teams.ensureDefaultTeam();
+    kiln.vault.setModelKey(team.id, "bedrock", { apiKey: "bedrock-api-key", region: "eu-central-1" }, "a");
+    const codex = () => kiln.runs.credentials("codex", { secrets: [], harness: { type: "codex" } }, { teamId: team.id });
+    expect(codex()).toMatchObject({ AWS_BEARER_TOKEN_BEDROCK: "bedrock-api-key", AWS_REGION: "eu-central-1" });
+    kiln.vault.setModelKey(team.id, "openai", "sk-openai", "a");
+    expect(codex()).toEqual({ OPENAI_API_KEY: "sk-openai" });
+  });
 });
 
 describe("MCP servers and environments", () => {

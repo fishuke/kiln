@@ -41,7 +41,7 @@ Manage secrets with `GET /api/v1/managed-secrets`, `POST /api/v1/managed-secrets
 ### How runs get secrets
 
 - **Agent secrets:** an agent's `secrets` list names the secrets its runs get. Typed secrets give their provider variables. Agents get no secrets they do not list.
-- **Harness credentials:** with `harness.auth: { source: secret, secretName: X }`, a typed secret `X` gives its provider variables. A raw secret goes to the harness's usual variable. Without `harness.auth`, Kiln picks the first credential the harness can use, from typed secrets and the names in [Harnesses](../infrastructure/harnesses.md#credentials). Claude Code also accepts Bedrock credentials.
+- **Harness credentials:** with `harness.auth: { source: secret, secretName: X }`, a typed secret `X` gives its provider variables. A raw secret goes to the harness's usual variable. Without `harness.auth`, Kiln picks the first credential the harness can use, from typed secrets and the names in [Harnesses](../infrastructure/harnesses.md#credentials). Claude Code and Codex also accept Bedrock credentials. See [Amazon Bedrock](../infrastructure/harnesses.md#amazon-bedrock).
 - **Lookup order** for a name: your personal secret (for runs you triggered), then the team secret, then the server's secrets (the older admin `PUT /api/v1/secrets/<name>` store, model-provider environment variables and `KILN_SECRET_<NAME>`).
 - **Redaction:** Kiln replaces every secret value a run could see with `[redacted]` in its events, tool output and summary.
 - **Encryption:** with `KILN_SECRET_KEY` set, values are sealed with AES-256-GCM in the store. Without it they are stored in plain text, so set it on any shared server.

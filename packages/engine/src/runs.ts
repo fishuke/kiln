@@ -19,6 +19,7 @@ import { registryAuthFor } from "./platform/registry";
 import { RunLimiter, RunSlots } from "./run-limits";
 import { pushableHead } from "./push-head";
 import { checkMetadata, isTerminal, sourceFor } from "./run-state";
+import { withBedrockEgress } from "./bedrock";
 import {
   C,
   DEFAULT_RUNNER_IMAGE,
@@ -869,9 +870,9 @@ export class RunService {
   }
 
   private async runLocal(p: Prepared, limiter: RunLimiter): Promise<Sandbox> {
-    const { run, input, resolved, agent, harnessType, model, runner, repos, token, instructions, attachments } = p;
+    const { run, input, resolved, agent, harnessType, model, repos, token, instructions, attachments } = p;
     const decisions = resolved.decisions["command-guard"] ?? BUILTIN_DECISIONS["command-guard"]!;
-    const provider = this.sandboxProvider(input.backend ?? runner.backend);
+    const provider = this.sandboxProvider(input.backend ?? p.runner.backend);
     // A cowboy App's owner accepted that its agent works unchecked (ADR-012): no guard, no approvals.
     const unguarded = p.app?.unguarded === true;
     let sandbox: Sandbox | undefined;
@@ -881,6 +882,9 @@ export class RunService {
       this.settleGuard(run, verdict, command);
       return verdict;
     };
+    // Credentials first: Bedrock credentials add their region's Bedrock hosts to the sandbox's egress.
+    const agentEnv = this.agentEnv(p);
+    const runner = withBedrockEgress(p.runner, agentEnv.env);
     const provided = await this.k.options.workspaces?.acquire(run, run.parentRunId ? this.get(run.parentRunId) : undefined);
     const kept = !provided && input.session ? this.takeSession(input.session.key) : undefined;
     if (kept) sandbox = kept.sandbox;
@@ -905,6 +909,9 @@ export class RunService {
       else await sandbox.destroy().catch(() => {});
       throw limiter.stopped;
     }
+    // The forge's clone tokens exist only once the sandbox has cloned: redact them too.
+    const cloneTokens = this.forgeTokens.get(run.id) ?? [];
+    if (cloneTokens.length) this.redactions.set(run.id, [...new Set([...(this.redactions.get(run.id) ?? []), ...cloneTokens])]);
     this.sandboxes.set(run.id, sandbox);
     this.specs.set(run.id, runner);
     const cwd = provided ? provided.cwd : kept ? kept.cwd : (input.workItem?.repos?.length ?? 0) > 1 && repos.length > 1 && !input.repos ? "." : repos[0]?.name;
@@ -952,7 +959,6 @@ export class RunService {
     this.k.bus.publish("run.started", { runId: run.id, workItemId: run.workItemId, agent: run.agent, harness: harnessType });
     this.record(run, "started", `${agent.name} (${harnessType}${model ? `, ${model}` : ""})`);
     const adapter = this.k.harnessFor(harnessType, agent.agentType);
-    const agentEnv = this.agentEnv(p);
     const pooled = this.pooled.get(run.id);
     if (agentEnv.chatgptLogin && pooled) agentEnv.env.CODEX_HOME = await this.holdChatgptLogin(run.id, pooled, sandbox, agentEnv.chatgptLogin);
     const session = await adapter.start({
@@ -1030,9 +1036,10 @@ export class RunService {
 
   /** A self-hosted worker runs it: build the job, queue it for the worker id and relay its events. */
   private async runRemote(p: Prepared): Promise<void> {
-    const { run, input, resolved, agent, harnessType, model, runner, repos, token, instructions, attachments, workerHost } = p;
+    const { run, input, resolved, agent, harnessType, model, repos, token, instructions, attachments, workerHost } = p;
     const skills = this.skillsFor(resolved, input.agent, agent);
     const agentEnv = this.agentEnv(p);
+    const runner = withBedrockEgress(p.runner, agentEnv.env);
     const files: WorkerJob["attachments"] = [];
     for (const a of attachments) {
       const bytes = await this.k.objects.get(a.key);
@@ -1267,7 +1274,8 @@ export class RunService {
     }
     const defaults: Record<HarnessType, string[]> = {
       "claude-code": ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "AWS_BEARER_TOKEN_BEDROCK", "AWS_ACCESS_KEY_ID"],
-      codex: ["OPENAI_API_KEY", "CODEX_API_KEY"],
+      // Codex on Bedrock: the same credentials Claude Code uses, when there is no OpenAI key.
+      codex: ["OPENAI_API_KEY", "CODEX_API_KEY", "AWS_BEARER_TOKEN_BEDROCK", "AWS_ACCESS_KEY_ID"],
       opencode: ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY", "GOOGLE_GENERATIVE_AI_API_KEY"],
       gemini: ["GEMINI_API_KEY", "GOOGLE_API_KEY"],
       pi: ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY", "GEMINI_API_KEY"],

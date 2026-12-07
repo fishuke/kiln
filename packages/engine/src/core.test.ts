@@ -224,6 +224,26 @@ describe("default runner image", () => {
     expect(egress[0]).toContain("kiln-api.acme.test");
   });
 
+  it("lets a run with Bedrock credentials reach Bedrock in their region", async () => {
+    const egress: string[][] = [];
+    const local = new FakeSandboxProvider();
+    const recording: SandboxProvider = {
+      name: "docker",
+      create: (spec) => (egress.push(spec.runner.egress ?? []), local.create({ ...spec, runner: { ...spec.runner, backend: "docker" } })),
+      resume: (ref, spec, store) => local.resume(ref, spec, store),
+    };
+    const { kiln } = createTestKiln({ sandboxes: { docker: recording }, defaultBackend: "docker" });
+    const sha = kiln.defs.require("webapp").appliedSha!;
+    await kiln.runs.execute({ factory: "webapp", sha, agent: "foreman", prompt: "route this", push: false });
+    expect(egress[0]!.filter((h) => h.includes("bedrock"))).toEqual([]);
+    const team = kiln.teams.ensureDefaultTeam();
+    kiln.vault.setModelKey(team.id, "bedrock", { accessKeyId: "AKIAEXAMPLE", secretAccessKey: "secretsecret", region: "eu-central-1" }, "a");
+    await kiln.runs.execute({ factory: "webapp", sha, agent: "foreman", prompt: "route this", push: false });
+    expect(egress[1]).toEqual(
+      expect.arrayContaining(["bedrock-runtime.eu-central-1.amazonaws.com", "bedrock.eu-central-1.amazonaws.com", "bedrock-mantle.eu-central-1.api.aws"]),
+    );
+  });
+
   it("gives a sandbox the sandbox-facing API URL when one is set: localhost in a container is not Kiln (#156)", async () => {
     const egress: string[][] = [];
     const local = new FakeSandboxProvider();

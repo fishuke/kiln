@@ -42,9 +42,19 @@ export async function runCleanup(kiln: Kiln, by: string): Promise<JanitorRun> {
 
 export type DiskThreshold = { minFreeBytes: number; minFreeRatio: number };
 
-/** KILN_DISK_MIN_FREE_GB (default 20) and KILN_DISK_MIN_FREE_PCT (default 15); 0 turns either off. */
+/**
+ * KILN_DISK_MIN_FREE_GB (default 10) and KILN_DISK_MIN_FREE_PCT (default 0, off); 0 turns either off.
+ * The percentage is off by default because it grows with the disk: 15% of a 300 GB disk asks for
+ * 45 GB free, far more than a sandbox (an already pulled runner image plus a checkout) needs.
+ */
 export function diskThreshold(env: Record<string, string | undefined> = process.env): DiskThreshold {
-  return { minFreeBytes: Number(env.KILN_DISK_MIN_FREE_GB ?? 20) * 1e9, minFreeRatio: Number(env.KILN_DISK_MIN_FREE_PCT ?? 15) / 100 };
+  return { minFreeBytes: setting(env.KILN_DISK_MIN_FREE_GB, 10) * 1e9, minFreeRatio: setting(env.KILN_DISK_MIN_FREE_PCT, 0) / 100 };
+}
+
+/** A non-negative number from the environment, or the default when unset or not one. */
+function setting(raw: string | undefined, fallback: number): number {
+  const n = raw === undefined || raw.trim() === "" ? NaN : Number(raw);
+  return Number.isFinite(n) && n >= 0 ? n : fallback;
 }
 
 const low = (d: DiskUsage | undefined, t: DiskThreshold) => Boolean(d && (d.freeBytes < t.minFreeBytes || d.freeBytes < d.totalBytes * t.minFreeRatio));
@@ -58,6 +68,13 @@ export function diskGuard(getKiln: () => Kiln, path: string, threshold = diskThr
     if (!low(usage(path), threshold)) return;
     await runCleanup(getKiln(), "kiln").catch(() => undefined);
     const after = usage(path);
-    if (after && low(after, threshold)) throw new DiskSpaceLow(after.freeBytes, Math.max(threshold.minFreeBytes, after.totalBytes * threshold.minFreeRatio));
+    if (after && low(after, threshold)) {
+      const byRatio = after.totalBytes * threshold.minFreeRatio;
+      const decidedBy =
+        byRatio > threshold.minFreeBytes
+          ? `KILN_DISK_MIN_FREE_PCT (${+(threshold.minFreeRatio * 100).toFixed(2)})`
+          : `KILN_DISK_MIN_FREE_GB (${+(threshold.minFreeBytes / 1e9).toFixed(2)})`;
+      throw new DiskSpaceLow(after.freeBytes, Math.max(threshold.minFreeBytes, byRatio), decidedBy);
+    }
   };
 }

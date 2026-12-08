@@ -173,13 +173,30 @@ const JIRA_CATEGORY: Record<IssueState, string> = { todo: "new", in_progress: "i
 export class JiraTracker implements Tracker {
   readonly name = "jira" as const;
 
-  constructor(private readonly options: { baseUrl: string; email: string; apiToken: string; projectKey: string; fetch?: Fetch }) {}
+  constructor(private readonly options: { baseUrl: string; email?: string; apiToken: string; projectKey: string; browseBaseUrl?: string; fetch?: Fetch }) {}
+
+  /**
+   * A service-account API token is a Bearer token for the
+   * `api.atlassian.com/ex/jira/<cloudId>` gateway, so with no email we send `Bearer <token>`.
+   * A real user's email + API token uses Basic auth against the site, so with an email we send
+   * `Basic <base64(email:token)>`.
+   */
+  private authorization(): string {
+    const { email, apiToken } = this.options;
+    return email ? `Basic ${Buffer.from(`${email}:${apiToken}`).toString("base64")}` : `Bearer ${apiToken}`;
+  }
 
   private async api<T>(method: string, path: string, body?: unknown): Promise<T> {
-    const auth = Buffer.from(`${this.options.email}:${this.options.apiToken}`).toString("base64");
     const res = await (this.options.fetch ?? fetch)(`${this.options.baseUrl.replace(/\/$/, "")}/rest/api/3${path}`, {
       method,
-      headers: { authorization: `Basic ${auth}`, accept: "application/json", ...(body ? { "content-type": "application/json" } : {}) },
+      headers: {
+        authorization: this.authorization(),
+        accept: "application/json",
+        // Node's fetch sends `Accept-Language: *`, which Jira answers with localised status names
+        // (e.g. Chinese for "Task"), so the English status keep-list never matched.
+        "accept-language": "en",
+        ...(body ? { "content-type": "application/json" } : {}),
+      },
       body: body ? JSON.stringify(body) : undefined,
     });
     if (res.status === 404) return undefined as T;
@@ -205,7 +222,9 @@ export class JiraTracker implements Tracker {
       key: i.key,
       title: i.fields?.summary ?? "",
       body: this.plain(i.fields?.description),
-      url: `${this.options.baseUrl.replace(/\/$/, "")}/browse/${i.key}`,
+      // The REST base may be the api.atlassian.com gateway, which has no /browse; link through
+      // browseBaseUrl (the site) when set, else the REST base.
+      url: `${(this.options.browseBaseUrl ?? this.options.baseUrl).replace(/\/$/, "")}/browse/${i.key}`,
       state,
       labels: i.fields?.labels ?? [],
       parentId: i.fields?.parent?.id,

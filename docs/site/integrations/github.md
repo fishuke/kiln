@@ -49,6 +49,20 @@ GitHub Enterprise Cloud with data residency works the same way: set `GITHUB_URL=
 
 Create the app (or token) on that server, not on github.com. On GitHub Enterprise an app's pages live under its owner (`/apps/<owner>/<slug>`), so Kiln links there; an app created from Kiln knows its owner, and one set up by hand needs `GITHUB_APP_OWNER` too. GitHub Enterprise refuses a private app that asks for organization permissions, so the app Kiln creates there is public, which means other accounts in your enterprise can install it. With the egress proxy, add the server's host to `KILN_EGRESS_ALLOW` so sandboxes can clone and push.
 
+### Polling instead of webhooks
+
+Some deployments can only reach out: Kiln connects to GitHub, but GitHub cannot connect back, so it never delivers inbound webhooks. Set `KILN_GITHUB_POLL=1` and Kiln reads GitHub activity by polling instead, over the same outbound GitHub App connection, and feeds it into the same pipeline a webhook would. It needs a GitHub App (the webhook path is unaffected, and polling is off by default).
+
+Each poll reads, per installation and repository, the issues, pull requests, issue and pull-request-review comments and reviews that changed since the last poll (REST `since` with conditional requests, so an unchanged poll is cheap). It keeps a per-repository cursor in the store and emits each issue, comment, pull request and review once; a re-poll, or a webhook that also arrives, is dropped by the same delivery dedupe the webhook uses.
+
+| Variable                        | Notes                                                                  |
+| ------------------------------- | ---------------------------------------------------------------------- |
+| `KILN_GITHUB_POLL`              | `1` turns polling on. Default off.                                     |
+| `KILN_GITHUB_POLL_INTERVAL_MS`  | How often to poll, in milliseconds (default 60000).                    |
+| `KILN_GITHUB_POLL_LOOKBACK_MS`  | How far the first poll of a repository looks back, in milliseconds (default 3600000, one hour). |
+
+The first poll of a repository looks back one hour by default — widen `KILN_GITHUB_POLL_LOOKBACK_MS` to sweep up activity from while webhooks were never arriving; from then on Kiln follows the stored cursor. Webhooks stay the default where they can be delivered — they are immediate, where polling adds up to one interval of delay. See [ADR-023](../../adr/0023-github-polling.md).
+
 ## Mention the factory
 
 Mention `@kiln-factory` in a new issue, pull request, comment or review. Edits and mentions inside code blocks are ignored.

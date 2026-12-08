@@ -3945,7 +3945,7 @@ Every deploy rebuilds the runner images (`kiln-runner-node`, `kiln-runner-studio
 - The page is a dry run first: Docker's disk usage and the list of what would go. **Clean up now** removes it; after a first run, **Clean up every hour** keeps it that way.
 - It removes only Kiln's own things: stopped sandbox containers and stopped containers of Kiln's Compose project older than a day, images of that project a newer build replaced (the newest 2 per image stay, never one a container uses), and build cache older than 7 days down to 10 GB. The project is read from the API's own container labels; set `KILN_COMPOSE_PROJECT` to override.
 - It never removes a volume. `kiln-data` volumes no container uses are listed so you can decide.
-- Before a Docker sandbox starts, Kiln checks free space on its data volume. Below `KILN_DISK_MIN_FREE_GB` (default 20) or `KILN_DISK_MIN_FREE_PCT` (default 15) it cleans up once, then refuses the sandbox with a clear error if space is still low. `0` turns a limit off.
+- Before a Docker sandbox starts, Kiln checks free space on its data volume. Below `KILN_DISK_MIN_FREE_GB` (default 10) or `KILN_DISK_MIN_FREE_PCT` (default 0, off) it cleans up once, then refuses the sandbox with a clear error that names the limit, if space is still low. `0` turns a limit off. The percentage grows with the disk (15% of 300 GB is 45 GB), so leave it off unless you want a share kept free.
 - Sandboxes and the Compose services keep at most 30 MB of logs each.
 
 On Coolify, also turn on the server's own Docker clean-up (Servers → your server → Docker Cleanup) for images other resources leave behind.
@@ -4468,6 +4468,20 @@ GitHub Enterprise Cloud with data residency works the same way: set `GITHUB_URL=
 
 Create the app (or token) on that server, not on github.com. On GitHub Enterprise an app's pages live under its owner (`/apps/<owner>/<slug>`), so Kiln links there; an app created from Kiln knows its owner, and one set up by hand needs `GITHUB_APP_OWNER` too. GitHub Enterprise refuses a private app that asks for organization permissions, so the app Kiln creates there is public, which means other accounts in your enterprise can install it. With the egress proxy, add the server's host to `KILN_EGRESS_ALLOW` so sandboxes can clone and push.
 
+### Polling instead of webhooks
+
+Some deployments can only reach out: Kiln connects to GitHub, but GitHub cannot connect back, so it never delivers inbound webhooks. Set `KILN_GITHUB_POLL=1` and Kiln reads GitHub activity by polling instead, over the same outbound GitHub App connection, and feeds it into the same pipeline a webhook would. It needs a GitHub App (the webhook path is unaffected, and polling is off by default).
+
+Each poll reads, per installation and repository, the issues, pull requests, issue and pull-request-review comments and reviews that changed since the last poll (REST `since` with conditional requests, so an unchanged poll is cheap). It keeps a per-repository cursor in the store and emits each issue, comment, pull request and review once; a re-poll, or a webhook that also arrives, is dropped by the same delivery dedupe the webhook uses.
+
+| Variable                        | Notes                                                                  |
+| ------------------------------- | ---------------------------------------------------------------------- |
+| `KILN_GITHUB_POLL`              | `1` turns polling on. Default off.                                     |
+| `KILN_GITHUB_POLL_INTERVAL_MS`  | How often to poll, in milliseconds (default 60000).                    |
+| `KILN_GITHUB_POLL_LOOKBACK_MS`  | How far the first poll of a repository looks back, in milliseconds (default 3600000, one hour). |
+
+The first poll of a repository looks back one hour by default — widen `KILN_GITHUB_POLL_LOOKBACK_MS` to sweep up activity from while webhooks were never arriving; from then on Kiln follows the stored cursor. Webhooks stay the default where they can be delivered — they are immediate, where polling adds up to one interval of delay. See [ADR-023](../../adr/0023-github-polling.md).
+
 ## Mention the factory
 
 Mention `@kiln-factory` in a new issue, pull request, comment or review. Edits and mentions inside code blocks are ignored.
@@ -4648,7 +4662,7 @@ integrations:
     jira: { projects: [ENG] }
 ```
 
-For the tracker features below (comments, states, planning), Kiln reads `JIRA_BASE_URL`, `JIRA_EMAIL`, `JIRA_API_TOKEN` and `JIRA_PROJECT_KEY` and calls Jira's REST API v3 with basic auth. With `JIRA_CLOUD_ID` and `JIRA_ACCESS_TOKEN` (or the OAuth connection), Kiln can also comment, transition and change labels through the Atlassian API.
+For the tracker features below (comments, states, planning), Kiln reads `JIRA_BASE_URL`, `JIRA_API_TOKEN`, `JIRA_PROJECT_KEY` and optionally `JIRA_EMAIL` and `JIRA_BROWSE_BASE_URL`, and calls Jira's REST API v3. The auth depends on the credential: with `JIRA_EMAIL` set, Kiln uses basic auth (`email:token`) against the site in `JIRA_BASE_URL`; with no email, the token is sent as a Bearer, so point `JIRA_BASE_URL` at the `https://api.atlassian.com/ex/jira/<cloudId>` gateway and set `JIRA_BROWSE_BASE_URL` to the site (e.g. `https://your-site.atlassian.net`) for issue links. A service-account API token is a Bearer token for the gateway, so leave `JIRA_EMAIL` unset for one. With `JIRA_CLOUD_ID` and `JIRA_ACCESS_TOKEN` (or the OAuth connection), Kiln can also comment, transition and change labels through the Atlassian API.
 
 ## Starting work
 

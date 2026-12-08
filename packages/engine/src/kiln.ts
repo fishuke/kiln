@@ -12,6 +12,7 @@ import type {
   ConnectionProviderId,
   Forge,
   GateMerger,
+  GitHubActivityApi,
   GitHubAppCredentials,
   GitHubManifestClient,
   Mailer,
@@ -19,6 +20,7 @@ import type {
   RepoRef,
   Tracker,
 } from "@kiln/integrations";
+import { GitHubPoller } from "./github-poll";
 import { isActive } from "./state";
 import { ConnectionService, IdentityService } from "./connections";
 import { ReviewService } from "./reviews";
@@ -189,6 +191,15 @@ export type KilnOptions = {
   adapters?: IntegrationAdapters;
   /** Connects to URL MCP servers when someone tests them (default: streamable HTTP). */
   mcpProbe?: McpProbe;
+  /**
+   * Reads GitHub activity by polling (ADR-023), for deployments that cannot receive inbound webhooks.
+   * When set, the engine polls on `tick()` and feeds the webhook's own pipeline. Default: off.
+   */
+  githubActivity?: GitHubActivityApi;
+  /** How often the GitHub poller runs (KILN_GITHUB_POLL_INTERVAL_MS; default 60 s). */
+  githubPollIntervalMs?: number;
+  /** How far the first poll of a repository looks back (KILN_GITHUB_POLL_LOOKBACK_MS; default 1 h). */
+  githubPollLookbackMs?: number;
 };
 
 /** The composition root: every service, wired to one store, bus and clock. */
@@ -241,6 +252,8 @@ export class Kiln {
   readonly reviews: ReviewService;
   readonly webhookSources: WebhookSourceService;
   readonly integrations: IntegrationHub;
+  /** GitHub activity poller (ADR-023); present only when `githubActivity` is configured. */
+  readonly githubPoll?: GitHubPoller;
 
   // platform: identity, teams, settings, credentials
   readonly users: UserService;
@@ -327,6 +340,7 @@ export class Kiln {
     this.reviews = new ReviewService(this);
     this.webhookSources = new WebhookSourceService(this);
     this.integrations = new IntegrationHub(this, options.adapters);
+    if (options.githubActivity) this.githubPoll = new GitHubPoller(this, options.githubActivity, { intervalMs: options.githubPollIntervalMs, lookbackMs: options.githubPollLookbackMs });
 
     // Routing labels on the factory's repositories, PR attribution and Linear session progress.
     this.bus.subscribe("definition.applied", async (e) => {
@@ -511,6 +525,7 @@ export class Kiln {
   async tick(opts: { selfImprovement?: boolean; sweepSandboxes?: boolean } = {}) {
     await this.gates.tick();
     await this.automations.tick();
+    if (this.githubPoll) await this.githubPoll.tick().catch((err) => this.audit("kiln", "github_poll.failed", "github", { error: err instanceof Error ? err.message : String(err) }));
     this.workers.tick();
     for (const f of this.defs.list()) if (f.migration) await this.editor.completeMigration(f.id).catch(() => false);
     await this.notifications.tick();

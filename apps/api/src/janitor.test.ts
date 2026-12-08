@@ -3,7 +3,7 @@ import { DiskSpaceLow, type JanitorPlan, type JanitorRun } from "@kiln/sandbox";
 import { KilnClient } from "@kiln/sdk-ts";
 import { describe, expect, it } from "vitest";
 import { createApp } from "./app";
-import { diskGuard } from "./janitor";
+import { diskGuard, diskThreshold } from "./janitor";
 
 const plan: JanitorPlan = {
   containers: [{ id: "s1", name: "kiln-sbx_old", reason: "exited" }],
@@ -69,5 +69,22 @@ describe("Docker clean-up from the Server page", () => {
     fake.calls.length = 0;
     await diskGuard(() => kiln, "/data", threshold, usage)();
     expect(fake.calls).toEqual([]);
+  });
+
+  it("defaults to 10 GB free and no percentage, so a big disk does not need more", () => {
+    expect(diskThreshold({})).toEqual({ minFreeBytes: 10e9, minFreeRatio: 0 });
+    expect(diskThreshold({ KILN_DISK_MIN_FREE_GB: "5", KILN_DISK_MIN_FREE_PCT: "10" })).toEqual({ minFreeBytes: 5e9, minFreeRatio: 0.1 });
+    expect(diskThreshold({ KILN_DISK_MIN_FREE_GB: "0", KILN_DISK_MIN_FREE_PCT: "0" })).toEqual({ minFreeBytes: 0, minFreeRatio: 0 });
+    expect(diskThreshold({ KILN_DISK_MIN_FREE_GB: "lots", KILN_DISK_MIN_FREE_PCT: "-3" })).toEqual({ minFreeBytes: 10e9, minFreeRatio: 0 });
+  });
+
+  it("the refusal names the setting that decided it", async () => {
+    const { kiln } = await setup();
+    const usage = () => ({ path: "/data", totalBytes: 270e9, freeBytes: 7e9 });
+    const byPct = diskGuard(() => kiln, "/data", { minFreeBytes: 5e9, minFreeRatio: 0.15 }, usage)();
+    await expect(byPct).rejects.toThrow("7 GB free, Kiln needs 41 GB");
+    await expect(byPct).rejects.toThrow("KILN_DISK_MIN_FREE_PCT (15)");
+    const byGb = diskGuard(() => kiln, "/data", { minFreeBytes: 10e9, minFreeRatio: 0 }, usage)();
+    await expect(byGb).rejects.toThrow("KILN_DISK_MIN_FREE_GB (10)");
   });
 });

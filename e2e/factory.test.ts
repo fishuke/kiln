@@ -69,8 +69,8 @@ describe("optional pipeline graphs", () => {
   - { id: review,  agent: review, advisory: true }
   - { id: handoff, action: handoff }
 `,
-    "gates/spec-approval.yaml": "kind: approval\napprovers: [requester, role:po]\nnudge: 24h\nexpire: 72h -> park\n",
-    "gates/preview-acceptance.yaml": "kind: preview\napprovers: [requester, role:po]\n",
+    "gates/spec-approval.yaml": "kind: approval\napprovers: [requester]\nnudge: 24h\nexpire: 72h -> park\n",
+    "gates/preview-acceptance.yaml": "kind: preview\napprovers: [requester]\n",
     "factory.yaml": sampleTree()["factory.yaml"]!.replace("budgets:", "defaultPipeline: feature\nbudgets:"),
   });
 
@@ -112,7 +112,7 @@ describe("optional pipeline graphs", () => {
 });
 
 describe("inbox: Slack and web decide the same way", () => {
-  it("a PO approves a spec from Slack and from the web with the same result", async () => {
+  it("the requester approves a spec from Slack and from the web with the same result", async () => {
     const { kiln } = createTestKiln({ preview: false });
     const start = async (ts: string) =>
       (await kiln.automations.handle(normalizeSlack({ type: "event_callback", event_id: `E${ts}`, event: { type: "app_mention", channel: "C2", ts, user: "pm", text: "@webapp add exports\n- CSV export\n- PDF export" } })!)).started[0]!;
@@ -120,13 +120,13 @@ describe("inbox: Slack and web decide the same way", () => {
     const b = await start("20.0");
     await waitFor(kiln, a.id, ["awaiting_spec"]);
     await waitFor(kiln, b.id, ["awaiting_spec"]);
-    await kiln.automations.handle(normalizeSlack({ type: "event_callback", event_id: "R1", event: { type: "message", channel: "C2", thread_ts: "10.0", ts: "10.5", user: "po@acme.test", text: "approve" } })!);
+    await kiln.automations.handle(normalizeSlack({ type: "event_callback", event_id: "R1", event: { type: "message", channel: "C2", thread_ts: "10.0", ts: "10.5", user: "pm", text: "approve" } })!);
     const webGate = kiln.gates.list({ workItemId: b.id, state: "open" }).find((g) => g.kind === "spec")!;
-    await kiln.gates.decide(webGate.id, { decision: "approve", by: "po@acme.test", via: "web" });
+    await kiln.gates.decide(webGate.id, { decision: "approve", by: "pm", via: "web" });
     const ga = kiln.gates.list({ workItemId: a.id }).find((g) => g.kind === "spec")!;
     const gb = kiln.gates.get(webGate.id)!;
-    expect([ga.state, ga.decidedBy, ga.decidedVia]).toEqual(["approved", "po@acme.test", "slack"]);
-    expect([gb.state, gb.decidedBy, gb.decidedVia]).toEqual(["approved", "po@acme.test", "web"]);
+    expect([ga.state, ga.decidedBy, ga.decidedVia]).toEqual(["approved", "pm", "slack"]);
+    expect([gb.state, gb.decidedBy, gb.decidedVia]).toEqual(["approved", "pm", "web"]);
     const [wa, wb] = [await waitFor(kiln, a.id, ["handed_off", "blocked"]), await waitFor(kiln, b.id, ["handed_off", "blocked"])];
     expect(wa.state).toBe(wb.state);
     expect(wa.state).toBe("handed_off");

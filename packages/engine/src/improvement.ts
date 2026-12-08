@@ -324,15 +324,7 @@ export class ImprovementService {
   pickReviewer(factory: string, seed: string): string | undefined {
     const si = this.k.defs.current(factory).factory.selfImprovement;
     const type = si?.reviewers.type ?? "admins";
-    const roles = this.k.options.roles ?? {};
-    const pool =
-      type === "none"
-        ? []
-        : type === "custom"
-          ? (si?.reviewers.emails ?? [])
-          : type === "team"
-            ? [...new Set(Object.values(roles).flat())]
-            : (roles.admins ?? []);
+    const pool = type === "none" ? [] : type === "custom" ? (si?.reviewers.emails ?? []) : (this.k.options.admins ?? []);
     if (!pool.length) return undefined;
     const h = [...seed].reduce((n, ch) => (n * 31 + ch.charCodeAt(0)) >>> 0, 7);
     return [...pool].sort()[h % pool.length];

@@ -212,7 +212,7 @@ export function registerWebhookRoutes({ app, kiln }: RouteContext) {
       const person = kiln.automations.person("discord", String(ev.data.author ?? ""));
       const gate = ev.data.targetId ? kiln.gates.get(String(ev.data.targetId)) : undefined;
       if (!gate || gate.state !== "open") return c.json({ type: InteractionResponse.CHANNEL_MESSAGE, data: { content: "This decision is already closed.", flags: 64 } });
-      if (gate.assignees.length && !gate.assignees.includes(person)) return c.json({ type: InteractionResponse.CHANNEL_MESSAGE, data: { content: "Only the gate's assignees can decide it. Link your Discord account with /kiln if this is you.", flags: 64 } });
+      if (!kiln.gates.mayDecide(gate, person)) return c.json({ type: InteractionResponse.CHANNEL_MESSAGE, data: { content: "Only the gate's assignees and the factory's members can decide it. Link your Discord account with /kiln if this is you.", flags: 64 } });
       const decision = ev.data.action === "approve" ? "approve" : "reject";
       await kiln.gates.decide(gate.id, { decision, by: person, via: "discord" });
       return c.json({ type: InteractionResponse.CHANNEL_MESSAGE, data: { content: `${decision === "approve" ? "Approved" : "Rejected"} by <@${ev.data.author}>.` } });

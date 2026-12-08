@@ -292,7 +292,7 @@ export class MergeGateService {
   }
 
   private reviewers(scope: MergeGateScope): string[] {
-    if (scope.kind === "factory") return this.k.options.roles?.admins ?? [];
+    if (scope.kind === "factory") return this.k.options.admins ?? [];
     return this.k.teams
       .members(scope.team)
       .filter((m) => m.role === "owner" || m.role === "admin")

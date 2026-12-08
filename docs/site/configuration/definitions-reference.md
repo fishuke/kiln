@@ -85,6 +85,7 @@ Generated from `packages/schema`. Unknown keys are errors. Run `kiln schema <kin
 | `blueprint.stages` | object | yes |  |
 | `blueprint.edges` | object |  | default `{}` |
 | `blueprint.staffing` | object | yes |  |
+| `flow` | `simple` \| `advanced` |  |  |
 | `foreman` | object |  |  |
 | `foreman.mode` | `pipeline` \| `agent` |  | default `"pipeline"` |
 | `foreman.maxTurns` | integer |  | default `60`, min 1, max 500 |

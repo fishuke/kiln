@@ -67,7 +67,7 @@ export class InboxService {
   constructor(private readonly k: Kiln) {}
 
   private admins(): string[] {
-    return this.k.options.roles?.admins ?? [];
+    return this.k.options.admins ?? [];
   }
 
   /** Every current item, before per-person filtering. */

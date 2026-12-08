@@ -10,6 +10,7 @@ const base: WizardInput = {
   forge: "github",
   repositories: [{ owner: "acme", name: "web" }],
   setupCommands: [],
+  flow: "advanced",
   agents: ["triage", "implement", "review"],
   chat: [{ type: "slack", channels: ["C123"] }],
   tracker: { type: "linear", keys: [] },
@@ -20,6 +21,13 @@ const base: WizardInput = {
 };
 
 describe("buildFactoryTree", () => {
+  it("writes a simple factory with one working agent", () => {
+    const simple = buildFactoryTree({ ...base, flow: "simple", agents: ["implement"] });
+    expect(parse(simple["factory.yaml"]!)).toMatchObject({ flow: "simple" });
+    expect(Object.keys(simple).filter((p) => p.startsWith("agents/")).sort()).toEqual(["agents/foreman/agent.md", "agents/implement/agent.md"]);
+    expect(toCreateFactoryInput({ ...base, flow: "simple", agents: ["implement"], chat: [] })).toMatchObject({ flow: "simple" });
+  });
+
   const tree = buildFactoryTree(base);
 
   it("writes factory.yaml", () => {
@@ -61,6 +69,7 @@ describe("toCreateFactoryInput", () => {
       description: "The storefront",
       avatar: "uploads/a.png",
       repos: [{ owner: "acme", name: "web", forge: "github" }],
+      flow: "advanced",
       agents: { triage: true, spec: false, implement: true, review: true },
       communications: { slack: true },
       tracker: { type: "linear", scopes: ["ENG"] },

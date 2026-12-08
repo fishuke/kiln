@@ -49,7 +49,7 @@ Factory (needs KILN_URL and KILN_TOKEN)
   kiln runs get|timeline|transcript <run>                             One run
   kiln runs followup <run> <message> | interrupt <run> | cancel <run>   Talk to or stop a run
   kiln upload <file...> [--factory <id>]                              Upload attachments; prints their keys
-  kiln create-factory --name <n> --repo owner/name [--repo …] [--slack] [--tracker linear|jira] [--preset quality|efficient] [--dry-run]
+  kiln create-factory --name <n> --repo owner/name [--repo …] [--advanced] [--slack] [--tracker linear|jira] [--preset quality|efficient] [--dry-run]
   kiln files validate [path]                                          Validate a tree with the server's parser (no token needed)
 kiln stack up <factory> [--branch <b>] [--changed owner/name]       Boot the factory's stack: one preview URL per service
 kiln stack ls <factory> | logs <stack> <service> | down <stack>     Stack previews
@@ -96,6 +96,7 @@ export async function runCli(argv: string[], io: CliIO): Promise<number> {
       against: { type: "string" },
       factory: { type: "string" },
       "dry-run": { type: "boolean" },
+      advanced: { type: "boolean" },
       canary: { type: "string" },
       body: { type: "string" },
       "work-item": { type: "string" },
@@ -328,7 +329,7 @@ export async function runCli(argv: string[], io: CliIO): Promise<number> {
         });
         if (!name || !repos.length) throw new Error("usage: kiln create-factory --name <n> --repo owner/name [--repo …]");
         const tracker = str("tracker") as "linear" | "jira" | undefined;
-        const r = await client(io).createFactory({ name, repos, communications: { slack: Boolean(values.slack) }, ...(tracker ? { tracker: { type: tracker } } : {}), costPreset: (str("preset") as "quality" | "efficient" | undefined) ?? "quality", dryRun: Boolean(values["dry-run"]) });
+        const r = await client(io).createFactory({ name, repos, flow: values.advanced ? "advanced" : "simple", communications: { slack: Boolean(values.slack) }, ...(tracker ? { tracker: { type: tracker } } : {}), costPreset: (str("preset") as "quality" | "efficient" | undefined) ?? "quality", dryRun: Boolean(values["dry-run"]) });
         io.out(r.dryRun ? `Would create ${r.files.length} files:\n${r.files.join("\n")}` : `Created ${r.factory?.id} @ ${r.sha.slice(0, 12)} with ${r.files.length} files.`);
         return 0;
       }

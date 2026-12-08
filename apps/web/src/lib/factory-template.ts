@@ -13,6 +13,9 @@ export type WizardInput = {
   repositories: { owner: string; name: string }[];
   /** Commands that clone and prepare the code when there is no supported code host. */
   setupCommands: string[];
+  /** `simple`: one agent works each request, like a chat. `advanced`: the foreman with triage, spec and review agents and approval stops. */
+  flow: "simple" | "advanced";
+  /** Advanced factories only; a simple factory has only the implement agent. */
   agents: ("triage" | "spec" | "implement" | "review")[];
   chat: { type: "slack" | "microsoft-teams" | "discord"; channels: string[] }[];
   tracker: { type: "linear" | "jira"; keys: string[] } | null;
@@ -59,6 +62,7 @@ export function toCreateFactoryInput(input: WizardInput): CreateFactoryInput | n
     ...(input.description ? { description: input.description } : {}),
     ...(input.avatarKey ? { avatar: input.avatarKey } : {}),
     repos: input.repositories.map((r) => ({ owner: r.owner, name: r.name, forge })),
+    flow: input.flow,
     agents: { triage: input.agents.includes("triage"), spec: input.agents.includes("spec"), implement: input.agents.includes("implement"), review: input.agents.includes("review") },
     ...(input.chat.length ? { communications: { slack: true } } : {}),
     ...(input.tracker ? { tracker: { type: input.tracker.type, ...(input.tracker.keys.length ? { scopes: input.tracker.keys } : {}) } } : {}),
@@ -114,6 +118,7 @@ export function buildFactoryTree(input: WizardInput): Record<string, string> {
     ...(input.avatarKey ? { avatar: input.avatarKey } : {}),
     repositories: input.repositories.map((r) => ({ ...(input.forge && input.forge !== "github" ? { forge: input.forge } : {}), owner: r.owner, name: r.name })),
     integrations,
+    flow: input.flow,
     agentDefaults: { harness: { type: "claude-code", model: input.models.foreman ?? MODEL_PRESETS[input.preset].foreman }, runner: "default" },
     ...(input.selfImprovement ? { selfImprovement: { failedRunThreshold: 10, reviewers: { type: "admins" } } } : {}),
   };

@@ -52,7 +52,7 @@ export function createTestKiln(opts: Omit<Partial<KilnOptions>, "preview"> & { t
     harness: fakeAgents(),
     judge: new FakeJudge(() => "meets"),
     mcpProbe: new FakeMcpProbe(),
-    roles: { po: ["po@acme.test"], "code-owners": ["lead@acme.test"], admins: ["admin@acme.test"] },
+    admins: ["admin@acme.test"],
     retryDelaysMs: [0],
     stageRetryDelaysMs: [0, 0],
     // The Fake stands in for the server's Docker backend, so tests need no Docker.

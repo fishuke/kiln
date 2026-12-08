@@ -49,7 +49,7 @@ Replies in the work's thread continue it. With `autoRespondToThreadReplies: fals
 
 ## Decisions
 
-Buttons with the custom IDs `kiln:approve:<gate id>` and `kiln:reject:<gate id>` decide a gate. Only the gate's assignees can use them. Run `/kiln prompt: sign in` to link your Discord account so Kiln knows who you are.
+Buttons with the custom IDs `kiln:approve:<gate id>` and `kiln:reject:<gate id>` decide a gate. Only the gate's assignees and the factory's members and admins can use them. Run `/kiln prompt: sign in` to link your Discord account so Kiln knows who you are.
 
 ## Related pages
 

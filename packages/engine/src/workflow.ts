@@ -211,7 +211,9 @@ export class Workflow {
       createdAt: now,
       updatedAt: now,
     };
-    if (input.session) {
+    // A simple factory: every request is one agent's session, whatever started it.
+    const session = input.session || (resolved.factory.flow === "simple" && !input.pipeline);
+    if (session) {
       // A foreman does not code: a session on the foreman goes to the factory's implementer.
       const named = input.directAgent ? resolved.agents[input.directAgent] : undefined;
       const agent = named && named.agentType !== "FOREMAN" ? named.name : (this.agentFor(wi, "IMPLEMENT") ?? this.agentFor(wi, "CUSTOM") ?? named?.name ?? this.agentFor(wi, "FOREMAN")!);
@@ -1454,7 +1456,7 @@ export class Workflow {
     const riskState = await this.diffSummary(wi);
     const risk = await runDecision("review-risk", r.parsed.decisions["review-risk"] ?? BUILTIN_DECISIONS["review-risk"]!, riskState, this.k.decide);
     this.k.logDecision(risk, riskState, { workItemId: wi.id });
-    const reviewers = risk.action === "code_owners" ? (this.k.options.roles?.["code-owners"] ?? []) : [wi.requester];
+    const reviewers = [wi.requester];
     const run = await this.agentRun(wi, stage.agent!, stage.id, this.briefing(wi, ["", `Review the pull request ${wi.pr?.url ?? ""} adversarially. Report findings; do not post them yourself.`]), { push: false });
     const res = (run.result ?? {}) as { verdict?: string; findings?: string[] };
     const verdict = res.verdict ?? "accepted";

@@ -186,15 +186,9 @@ Runs use your own model keys. Store `CLAUDE_CODE_OAUTH_TOKEN` (a Claude subscrip
 
 Gate assignees are people, such as `po@acme.test`. To let replies in Slack or on issues decide gates, people link their Slack, GitHub, Linear, Jira, Discord, Teams, GitLab or Azure DevOps accounts in user settings. See [Linked accounts](../management/teams-and-users.md#linked-accounts). The server option `identities` still works as a fallback. It is keyed by `<provider>:<user>`, for example `slack:U024BE7LH` → `po@acme.test`. See [Who may decide from a reply](../configuration/automations.md#who-may-decide-from-a-reply).
 
-### Roles
+### Admins
 
-Gates name approvers by role, such as `role:po` or `role:code-owners`. Kiln's server configuration maps each role to people. Kiln uses these roles:
-
-| Role          | Used by                                        |
-| ------------- | ---------------------------------------------- |
-| `po`          | Built-in spec and preview gates                |
-| `code-owners` | The built-in merge gate, and high-risk reviews |
-| `admins`      | Inbox items that have no other recipient       |
+Kiln has no approver roles: the requester and any member or admin of a factory approve and merge its work. `KILN_ADMINS` is a comma-separated list of emails that get inbox items with no other recipient and review factory merge-gate changes. An older `KILN_ROLES` value still supplies its `admins=` entry; its other roles are ignored.
 
 ### Sandboxes
 

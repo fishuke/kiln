@@ -117,7 +117,8 @@ export type KilnOptions = {
   webUrl?: string;
   /** Local development only (KILN_ALLOW_UNSIGNED_WEBHOOKS=1): provider webhooks without a configured secret are accepted unsigned. */
   allowUnsignedWebhooks?: boolean;
-  roles?: Record<string, string[]>;
+  /** Kiln admins (KILN_ADMINS): they get inbox items with no other recipient and review factory merge-gate changes. */
+  admins?: string[];
   /** Maps provider identities to people, e.g. { "slack:U024BE7LH": "po@acme.test", "github:alice": "alice@acme.test" }. */
   identities?: Record<string, string>;
   defaultBackend?: "docker" | "kubernetes";

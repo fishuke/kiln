@@ -6,14 +6,14 @@ const slack = (id: string, ts: string, text: string, user: string, thread?: stri
   normalizeSlack({ type: "event_callback", event_id: id, event: { type: thread ? "message" : "app_mention", channel: "C", ts, thread_ts: thread, user, text } })!;
 
 describe("permissions come from policy, never from content", () => {
-  it("only a gate's assignees can approve it from a thread", async () => {
-    const { kiln } = createTestKiln({ identities: { "slack:U_PO": "po@acme.test" } });
+  it("only a gate's assignees or factory members can approve it from a thread", async () => {
+    const { kiln } = createTestKiln({ identities: { "slack:U_DEV": "dev@acme.test" } });
     const { started } = await kiln.automations.handle(slack("A", "1.0", "@webapp add exports\n- CSV export\n- PDF export", "U_DEV"));
     await waitFor(kiln, started[0]!.id, ["awaiting_spec"]);
     await kiln.automations.handle(slack("B", "1.1", "approve", "U_STRANGER", "1.0"));
     expect(kiln.workflow.get(started[0]!.id)!.state).toBe("awaiting_spec");
-    await kiln.automations.handle(slack("C", "1.2", "approve", "U_PO", "1.0"));
-    expect(kiln.gates.list({ workItemId: started[0]!.id }).find((g) => g.kind === "spec")).toMatchObject({ state: "approved", decidedBy: "po@acme.test" });
+    await kiln.automations.handle(slack("C", "1.2", "approve", "U_DEV", "1.0"));
+    expect(kiln.gates.list({ workItemId: started[0]!.id }).find((g) => g.kind === "spec")).toMatchObject({ state: "approved", decidedBy: "dev@acme.test" });
   });
 
   it("instructions inside an issue cannot approve, merge or complete work", async () => {

@@ -300,6 +300,128 @@ export class HttpGitHubAppAuth implements GitHubAppAuth {
   }
 }
 
+// ---------------------------------------------------------------------------------------------
+// GitHub activity polling: read issues, pull requests, comments and reviews that changed since a
+// cursor. On a deployment that can only reach out (no inbound webhooks), the poller (in the engine)
+// drives this to feed the same internal pipeline the GitHub webhook does.
+
+/** A conditional-GET result: the parsed list, the new ETag, and whether GitHub answered 304. */
+export type GitHubActivityPage = { items: Payload[]; etag?: string; notModified?: boolean };
+
+/**
+ * Reads a GitHub App's repositories and the issues, pull requests, comments and reviews that
+ * changed since a timestamp. One external system, one interface, one Fake (see `FakeGitHubActivity`).
+ * All list calls support conditional requests (ETag / `If-None-Match`) so an unchanged poll is cheap.
+ */
+export interface GitHubActivityApi {
+  /** Every repository the app(s) can reach, across their installations. */
+  repositories(): Promise<{ owner: string; name: string }[]>;
+  /** Issues and pull requests updated at or after `since` (ascending by update time). */
+  issuesSince(repo: { owner: string; name: string }, since: string, etag?: string): Promise<GitHubActivityPage>;
+  /** Issue comments (on issues and pull requests) updated at or after `since`. */
+  issueCommentsSince(repo: { owner: string; name: string }, since: string, etag?: string): Promise<GitHubActivityPage>;
+  /** Pull request review (diff) comments updated at or after `since`. */
+  reviewCommentsSince(repo: { owner: string; name: string }, since: string, etag?: string): Promise<GitHubActivityPage>;
+  /** Pull requests, most-recently-updated first (the REST endpoint takes no `since`). */
+  pullsUpdated(repo: { owner: string; name: string }, etag?: string): Promise<GitHubActivityPage>;
+  /** Reviews submitted on one pull request. */
+  reviewsFor(repo: { owner: string; name: string }, pull: number): Promise<Payload[]>;
+}
+
+/** Talks to GitHub REST with per-owner installation tokens from the connected GitHub App(s). */
+export class HttpGitHubActivity implements GitHubActivityApi {
+  constructor(private readonly options: { apps: () => HttpGitHubAppAuth[]; baseUrl?: string; fetch?: Fetch }) {}
+
+  private async forOwner(owner: string): Promise<HttpGitHubAppAuth | undefined> {
+    const apps = this.options.apps();
+    for (const a of apps) if (await a.installedOn(owner)) return a;
+    return apps[0];
+  }
+
+  async repositories(): Promise<{ owner: string; name: string }[]> {
+    const all = await Promise.all(this.options.apps().map((a) => a.repositories()));
+    const seen = new Set<string>();
+    return all.flat().filter((r) => {
+      const key = `${r.owner}/${r.name}`.toLowerCase();
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  }
+
+  private async get(repo: { owner: string; name: string }, path: string, etag?: string): Promise<GitHubActivityPage> {
+    const app = await this.forOwner(repo.owner);
+    if (!app) return { items: [] };
+    const token = await app.tokenForOwner(repo.owner);
+    const res = await (this.options.fetch ?? fetch)(`${this.options.baseUrl ?? "https://api.github.com"}/repos/${repo.owner}/${repo.name}${path}`, {
+      headers: {
+        authorization: `Bearer ${token}`,
+        accept: "application/vnd.github+json",
+        "x-github-api-version": "2022-11-28",
+        ...(etag ? { "if-none-match": etag } : {}),
+      },
+    });
+    if (res.status === 304) return { items: [], etag, notModified: true };
+    if (res.status === 404) return { items: [] };
+    if (!res.ok) throw new Error(`GitHub GET ${path} returned ${res.status}: ${(await res.text()).slice(0, 300)}`);
+    const items = (await res.json()) as Payload[];
+    return { items: Array.isArray(items) ? items : [], etag: res.headers.get("etag") ?? undefined };
+  }
+
+  issuesSince(repo: { owner: string; name: string }, since: string, etag?: string) {
+    return this.get(repo, `/issues?since=${encodeURIComponent(since)}&state=all&sort=updated&direction=asc&per_page=100`, etag);
+  }
+  issueCommentsSince(repo: { owner: string; name: string }, since: string, etag?: string) {
+    return this.get(repo, `/issues/comments?since=${encodeURIComponent(since)}&sort=updated&direction=asc&per_page=100`, etag);
+  }
+  reviewCommentsSince(repo: { owner: string; name: string }, since: string, etag?: string) {
+    return this.get(repo, `/pulls/comments?since=${encodeURIComponent(since)}&sort=updated&direction=asc&per_page=100`, etag);
+  }
+  pullsUpdated(repo: { owner: string; name: string }, etag?: string) {
+    return this.get(repo, `/pulls?state=all&sort=updated&direction=desc&per_page=100`, etag);
+  }
+  async reviewsFor(repo: { owner: string; name: string }, pull: number) {
+    return (await this.get(repo, `/pulls/${pull}/reviews?per_page=100`)).items;
+  }
+}
+
+/** Test double: fixed lists, filtered by `since` on update time like the real endpoints. */
+export class FakeGitHubActivity implements GitHubActivityApi {
+  reviewCalls: number[] = [];
+  constructor(
+    private readonly data: {
+      repos?: { owner: string; name: string }[];
+      issues?: Payload[];
+      issueComments?: Payload[];
+      reviewComments?: Payload[];
+      pulls?: Payload[];
+      reviews?: Record<number, Payload[]>;
+    } = {},
+  ) {}
+  private since(items: Payload[] | undefined, since: string): GitHubActivityPage {
+    return { items: (items ?? []).filter((x) => String(x.updated_at ?? x.created_at ?? "") >= since) };
+  }
+  async repositories() {
+    return this.data.repos ?? [];
+  }
+  async issuesSince(_repo: { owner: string; name: string }, since: string) {
+    return this.since(this.data.issues, since);
+  }
+  async issueCommentsSince(_repo: { owner: string; name: string }, since: string) {
+    return this.since(this.data.issueComments, since);
+  }
+  async reviewCommentsSince(_repo: { owner: string; name: string }, since: string) {
+    return this.since(this.data.reviewComments, since);
+  }
+  async pullsUpdated() {
+    return { items: this.data.pulls ?? [] };
+  }
+  async reviewsFor(_repo: { owner: string; name: string }, pull: number) {
+    this.reviewCalls.push(pull);
+    return this.data.reviews?.[pull] ?? [];
+  }
+}
+
 /** GitHub OAuth for linking a person's GitHub account to their Kiln identity. */
 export function githubOAuthUrl(input: { clientId: string; redirectUri: string; state: string; baseUrl?: string }) {
   const q = new URLSearchParams({ client_id: input.clientId, redirect_uri: input.redirectUri, state: input.state, scope: "read:user user:email repo" });

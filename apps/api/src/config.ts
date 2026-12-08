@@ -23,6 +23,7 @@ import {
   type GitHubAppCredentials,
   GitLabForge,
   githubHosts,
+  HttpGitHubActivity,
   HttpGitHubAppAuth,
   HttpGitHubManifests,
   HttpJiraCloudApi,
@@ -137,6 +138,11 @@ export function kilnFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfig 
   // The data volume sits on the Docker host's disk, so its free space is the guard's measure.
   let kilnRef: Kiln | undefined;
   const guard = diskGuard(() => kilnRef!, dataDir);
+  // GitHub polling (ADR-023): on a deployment that cannot receive inbound webhooks, read activity by
+  // polling the GitHub App's installations. Reuses the same app auth(s) the forge uses; off by default.
+  let appAuths: { slug: string; auth: HttpGitHubAppAuth }[] = [];
+  const githubActivity =
+    env.KILN_GITHUB_POLL === "1" ? new HttpGitHubActivity({ apps: () => [...(appAuth ? [appAuth] : []), ...appAuths.map((a) => a.auth)], baseUrl: gh.api }) : undefined;
   const options: KilnOptions = {
     forge,
     tracker,
@@ -185,6 +191,9 @@ export function kilnFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfig 
       discord: { applicationId: env.DISCORD_APPLICATION_ID },
     }),
     adapters: adaptersFromEnv(env),
+    githubActivity,
+    githubPollIntervalMs: positiveInt(env.KILN_GITHUB_POLL_INTERVAL_MS),
+    githubPollLookbackMs: positiveInt(env.KILN_GITHUB_POLL_LOOKBACK_MS),
     onGitHubApp: (app) => useGitHubApp(app),
     onGitHubAppRemoved: (slug) => dropGitHubApp(slug),
     // Studio App runs (ADR-012): their agents and workspaces come from the Studio built for this Kiln (KILN_STUDIO=1).
@@ -215,7 +224,6 @@ export function kilnFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfig 
     const next = kiln.githubApp.credentials();
     Object.assign(githubConfig, next ? { appSlug: next.slug, appId: next.appId, privateKey: next.privateKey } : { appSlug: undefined, appId: undefined, privateKey: undefined });
   }
-  let appAuths: { slug: string; auth: HttpGitHubAppAuth }[] = [];
   const ownApp = kiln.githubApp.credentials();
   if (ownApp) useGitHubApp(ownApp);
 

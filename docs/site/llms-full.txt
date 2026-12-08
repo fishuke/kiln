@@ -2423,7 +2423,7 @@ Factory Architect (your favorite coding agent writes your factory)
   kiln bench from-prs --repo owner/name [--limit 20] [--dir kiln]     Backtest suite from recent merged pull requests
 
 Definitions (local)
-  kiln init [dir] [--template sdlc|single-repo|po-feature|incident|linear-session]   Scaffold a definition tree
+  kiln init [dir] [--template sdlc|single-repo|po-feature|incident|linear-session|cve] Scaffold a definition tree
   kiln validate [path]                                                Schema and reference checks; exit 1 on errors
   kiln diff [path] [--against applied|<path>] [--factory <id>]        What an apply would change
   kiln import <src> [out]                                             Convert a v1alpha1 tree to kiln/v1
@@ -3440,7 +3440,7 @@ Every agent run gets a fresh sandbox built from its runner file, and Kiln destro
 
 ```yaml
 # runners/linux-node.yaml
-description: Node 22 with pnpm
+description: Node 24 with pnpm
 backend: docker
 shape: { vcpus: 4, memoryGb: 8 }
 setupCommands:
@@ -3453,7 +3453,7 @@ egress:
 
 | Key                                           | Default             | Notes                                                                                                                                                                                                                                                   |
 | --------------------------------------------- | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `image`                                       | Kiln's runner image | The container image. Docker pulls it if it is not cached. Without one, runs use the server's runner image (`KILN_RUNNER_IMAGE`), which has the agent CLIs. An image you name must have the harness CLI (`claude`, `codex` or `opencode`) on its `PATH`. |
+| `image`                                       | Kiln's runner image | The container image. Docker pulls it if it is not cached. Without one, runs use the server's runner image (`KILN_RUNNER_IMAGE`), which has Node 24 LTS and the agent CLIs. An image you name must have the harness CLI (`claude`, `codex` or `opencode`) on its `PATH`. |
 | `backend`                                     | `docker`            | `docker` or `kubernetes`. The server must have that backend.                                                                                                                                                                                      |
 | `shape`                                       | none                | `vcpus` and `memoryGb`. Sets CPU and memory limits.                                                                                                                                                                                                     |
 | `setupCommands`                               | `[]`                | Run in order after the repositories are cloned, inside each repository (so `pnpm install` finds its `package.json` and the `packageManager` pin). A failing command fails the run. Kiln's runner image has a corepack that runs pnpm 11 and later.      |
@@ -4456,7 +4456,9 @@ A plain `GITHUB_TOKEN` still works instead of an app. You can also connect GitHu
 
 Kiln verifies `X-Hub-Signature-256` on every call and ignores repeated `X-GitHub-Delivery` IDs.
 
-Connect more accounts and organizations with **Add a GitHub account or organization** in the same panel: each gets its own private app, and Kiln uses the app installed on each repository's owner (`GET /api/v1/connections/github/apps` lists them). An app created by mistake can be removed with the trash button next to it (`DELETE /api/v1/connections/github/apps/{slug}`): Kiln forgets its key and stops using it, and you delete the app itself on GitHub. A public app installed on several accounts works the same way. A sandbox never gets the app's own credentials: it clones and pushes with an installation token limited to that one repository (contents write, metadata read) that expires within the hour. For reading issues, pull requests and checks with `gh`, the agent also gets a read-only installation token for the run's repositories (contents, issues, pull requests, checks, actions and metadata: read) as `GH_TOKEN` (github.com, GHE.com) or `GH_ENTERPRISE_TOKEN` (Enterprise Server), with `GH_HOST` set to your GitHub. With a personal token (`GITHUB_TOKEN`) instead of an app, agents get no token for `gh`. Protect your default branch, because contents write can push to any branch that is not protected.
+Connect more accounts and organizations with **Add a GitHub account or organization** in the same panel: each gets its own private app, and Kiln uses the app installed on each repository's owner (`GET /api/v1/connections/github/apps` lists them). An app created by mistake can be removed with the trash button next to it (`DELETE /api/v1/connections/github/apps/{slug}`): Kiln forgets its key and stops using it, and you delete the app itself on GitHub. A public app installed on several accounts works the same way. A sandbox never gets the app's own credentials: it clones and pushes with an installation token limited to that one repository (contents write, metadata read) that expires within the hour. For reading issues, pull requests and checks with `gh`, the agent also gets a read-only installation token for the run's repositories (contents, issues, pull requests, checks, actions and metadata: read, plus Dependabot alerts: read where the installation granted it) as `GH_TOKEN` (github.com, GHE.com) or `GH_ENTERPRISE_TOKEN` (Enterprise Server), with `GH_HOST` set to your GitHub. With a personal token (`GITHUB_TOKEN`) instead of an app, agents get no token for `gh`. Protect your default branch, because contents write can push to any branch that is not protected.
+
+Apps created from Kiln ask for Dependabot alerts (read) and the `dependabot_alert` event, so a [CVE factory](../developer-tools/cli.md) (`kiln init --template cve`) can list a repository's alerts with `gh api`. An app created before that keeps working without them: add **Dependabot alerts: Read-only** in the app's settings on GitHub and accept the new permission on each installation.
 
 Studio pushes the same way. Each push asks for a fresh token for the App's one repository, and every push is in the audit log. An imported App pushes only its `studio/<app id>` branch. It pushes the default branch only in Cowboy mode, when a team owner or admin turned on default-branch pushes in the App's policy and no factory uses the repository. To let Studio create a repository for a template App on its first push, give the app **Administration: read and write** on the organization. Without it, template Apps aren't pushed.
 

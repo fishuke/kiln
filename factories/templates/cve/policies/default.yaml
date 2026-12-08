@@ -1,0 +1,5 @@
+description: What CVE factory agents may touch and spend
+protectedPaths: [policies/**, gates/**, .github/workflows/**]
+twoApprovalPaths: [decisions/**]
+deniedActions: [merge, approve, deploy]
+maxUsdPerWorkItem: 15

@@ -15,6 +15,15 @@ The work item keeps its source: the Slack channel and thread, the issue, or the 
 
 Each work item records the definition SHA it runs under. During a [canary](../measure-and-improve/replay-and-canary.md), some new work items get the candidate definition and the rest get the applied one.
 
+## Simple and advanced factories
+
+A factory is simple or advanced, set by `flow` in `factory.yaml`. New factories are simple unless you pick Advanced when you create one. A factory without `flow` is advanced.
+
+- **Simple** (`flow: simple`). Every request, from any source, is one agent's session: the `IMPLEMENT` agent works on it at once in a sandbox that stays between replies, pushes its branch and keeps a draft pull request up to date after each turn. A reply starts the next turn with the agent's memory. There is no foreman routing, triage, spec, review or approval stop. A member or admin of the factory reviews and merges the pull request. Sessions are described in [ADR-021](https://github.com/fishuke/kiln/blob/main/docs/adr/0021-linear-session-runner.md).
+- **Advanced** (`flow: advanced`). The foreman's path below, or a [pipeline](../configuration/pipelines-and-gates.md), with its stages and gates.
+
+Kiln has no approver roles in either flow. Any member or admin of the factory can approve a gate or merge the pull request.
+
 ## The foreman's default path
 
 When the factory has no pipeline, or the work item names none, the foreman builds the path:

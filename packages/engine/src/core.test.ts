@@ -941,6 +941,21 @@ describe("definition editing", () => {
 });
 
 describe("factory wizard", () => {
+  it("creates a simple factory by default: one working agent, every request a session", async () => {
+    const { kiln } = createTestKiln({ preview: false });
+    await kiln.wizard.create({ name: "Simple Shop", repos: [{ owner: "acme", name: "web" }] }, "lead@acme.test");
+    const resolved = kiln.defs.current("simple-shop");
+    expect(resolved.factory.flow).toBe("simple");
+    expect(Object.keys(resolved.agents).sort()).toEqual(["foreman", "implement"]);
+    const wi = await kiln.workflow.create({ factory: "simple-shop", title: "Fix the footer typo", body: "", source: { provider: "api" }, requester: "a@acme.test" });
+    expect(kiln.workflow.isSession(wi)).toBe(true);
+    void kiln.workflow.advance(wi.id);
+    const done = await waitFor(kiln, wi.id, ["handed_off", "blocked"]);
+    expect(done.state).toBe("handed_off");
+    expect(kiln.runs.list({ workItemId: wi.id }).map((r) => [r.agent, r.stage])).toEqual([["implement", "session"]]);
+    expect(kiln.gates.list({ workItemId: wi.id, state: "open" }).filter((g) => g.kind === "spec" || g.kind === "preview")).toEqual([]);
+  });
+
   it("creates a full factory: agents, skills, scorers, automations; and refuses alias clashes", async () => {
     const { kiln } = createTestKiln();
     const r = await kiln.wizard.create(
@@ -950,6 +965,7 @@ describe("factory wizard", () => {
         communications: { slack: true },
         tracker: { type: "linear" },
         costPreset: "efficient",
+        flow: "advanced",
         agents: { review: false },
         automationTemplates: ["autofix-ci-failures", "linear-duplicate-check", "auto-review-prs"],
       },

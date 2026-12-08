@@ -274,6 +274,12 @@ export const Factory = z
     scoring: z.object({ defaultModel: z.string().optional() }).strict().optional(),
     blueprint: Blueprint.optional(),
     /**
+     * `simple`: one agent works each request in one kept session, like a chat, and keeps a pull
+     * request up to date (ADR-021); no foreman, triage, spec, review or approval stops.
+     * `advanced` (default when unset): the foreman's stages, pipelines and gates.
+     */
+    flow: z.enum(["simple", "advanced"]).optional(),
+    /**
      * How the foreman runs a task. `pipeline` (default): Kiln walks the stages. `agent`: the
      * foreman agent plans, dispatches agents, talks to people and is woken by events.
      */

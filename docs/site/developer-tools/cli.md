@@ -39,7 +39,7 @@ Factory (needs KILN_URL and KILN_TOKEN)
   kiln runs get|timeline|transcript <run>                             One run
   kiln runs followup <run> <message> | interrupt <run> | cancel <run>   Talk to or stop a run
   kiln upload <file...> [--factory <id>]                              Upload attachments; prints their keys
-  kiln create-factory --name <n> --repo owner/name [--repo …] [--slack] [--tracker linear|jira] [--preset quality|efficient] [--dry-run]
+  kiln create-factory --name <n> --repo owner/name [--repo …] [--advanced] [--slack] [--tracker linear|jira] [--preset quality|efficient] [--dry-run]
   kiln files validate [path]                                          Validate a tree with the server's parser (no token needed)
 kiln stack up <factory> [--branch <b>] [--changed owner/name]       Boot the factory's stack: one preview URL per service
 kiln stack ls <factory> | logs <stack> <service> | down <stack>     Stack previews

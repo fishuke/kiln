@@ -219,6 +219,8 @@ export type CreateFactoryInput = {
   agents?: { triage?: boolean; spec?: boolean; implement?: boolean; review?: boolean };
   communications?: { slack?: boolean };
   tracker?: { type: "linear" | "jira"; scopes?: string[] };
+  /** `simple` (default): one agent per request, like a chat. `advanced`: foreman, triage, spec, review and approval stops. */
+  flow?: "simple" | "advanced";
   costPreset?: "quality" | "efficient";
   harness?: "claude-code" | "codex" | "opencode" | "gemini" | "pi";
   selfImprovement?: boolean;

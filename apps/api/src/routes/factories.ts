@@ -13,6 +13,7 @@ export const CreateFactory = z.object({
   agents: z.object({ triage: z.boolean().optional(), spec: z.boolean().optional(), implement: z.boolean().optional(), review: z.boolean().optional() }).optional(),
   communications: z.object({ slack: z.boolean().optional() }).optional(),
   tracker: z.object({ type: z.enum(["linear", "jira"]), scopes: z.array(z.string()).optional() }).optional(),
+  flow: z.enum(["simple", "advanced"]).optional(),
   costPreset: z.enum(["quality", "efficient"]).optional(),
   harness: z.enum(["claude-code", "codex", "opencode", "gemini", "pi"]).optional(),
   selfImprovement: z.boolean().optional(),

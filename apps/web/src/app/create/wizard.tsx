@@ -42,7 +42,7 @@ const AGENT_TOGGLES = [
   { id: "implement" as const, type: "IMPLEMENT", label: "Code", description: "Implements the change with tests and opens the pull request." },
   { id: "review" as const, type: "REVIEW", label: "Review", description: "Reviews every factory pull request adversarially." },
 ];
-const STEPS = ["Connect your code hosts", "Set up your factory", "Configure your factory agents", "Communications", "Connect your issue tracker", "Cost management", "Initial automations", "Summary", "Test connections"];
+const STEPS = ["Connect your code hosts", "Set up your factory", "Choose how your factory works", "Communications", "Connect your issue tracker", "Cost management", "Initial automations", "Summary", "Test connections"];
 
 const PREVIEW = `I'm starting a first review of this pull request.
 
@@ -110,7 +110,10 @@ export function CreateWizard({ connections, takenAliases, templates }: { connect
   const [aliasTouched, setAliasTouched] = useState(false);
   const [description, setDescription] = useState("");
   const [avatarKey, setAvatarKey] = useState("");
-  const [agents, setAgents] = useState<WizardInput["agents"]>(["triage", "spec", "implement", "review"]);
+  const [flow, setFlow] = useState<WizardInput["flow"]>("simple");
+  const [chosenAgents, setAgents] = useState<WizardInput["agents"]>(["triage", "spec", "implement", "review"]);
+  // A simple factory has one working agent.
+  const agents: WizardInput["agents"] = flow === "simple" ? ["implement"] : chosenAgents;
   const [chat, setChat] = useState<WizardInput["chat"]>([]);
   const [tracker, setTracker] = useState<WizardInput["tracker"]>(null);
   const [trackerOptions, setTrackerOptions] = useState<{ id: string; name: string }[]>([]);
@@ -154,6 +157,7 @@ export function CreateWizard({ connections, takenAliases, templates }: { connect
     forge: forge && forge !== "none" ? forge : null,
     repositories: repos,
     setupCommands: forge === "none" ? setup.split("\n").map((l) => l.trim()).filter(Boolean) : [],
+    flow,
     agents,
     chat,
     tracker,
@@ -359,25 +363,41 @@ export function CreateWizard({ connections, takenAliases, templates }: { connect
 
           {mode === "wizard" && step === 2 && (
             <div className="mt-4 space-y-3">
-              <p className="pb-2 text-base text-muted-foreground">People talk to the foreman; it dispatches the other agents. You can add custom agents later.</p>
-              <OptionCard>
-                <AgentTypeIcon type="FOREMAN" />
+              <OptionCard selected={flow === "simple"} dashed={flow !== "simple"} onClick={() => setFlow("simple")}>
                 <div className="flex-1">
-                  <div className="font-semibold">Foreman</div>
-                  <div className="text-sm text-muted-foreground">@{effectiveAlias} · always on. Routes work and talks to people.</div>
+                  <div className="font-semibold">Simple</div>
+                  <div className="text-sm text-muted-foreground">One agent works each request, like a chat, and keeps a pull request up to date. No stages or approval stops: a factory member or admin reviews and merges the pull request.</div>
                 </div>
-                <Switch checked disabled aria-label="Foreman" />
               </OptionCard>
-              {AGENT_TOGGLES.map((a) => (
-                <OptionCard key={a.id}>
-                  <AgentTypeIcon type={a.type} />
-                  <div className="flex-1">
-                    <div className="font-semibold">{a.label}</div>
-                    <div className="text-sm text-muted-foreground">{a.description}</div>
-                  </div>
-                  <Switch checked={agents.includes(a.id)} onCheckedChange={(c) => setAgents(c ? [...agents, a.id] : agents.filter((x) => x !== a.id))} aria-label={a.label} />
-                </OptionCard>
-              ))}
+              <OptionCard selected={flow === "advanced"} dashed={flow !== "advanced"} onClick={() => setFlow("advanced")}>
+                <div className="flex-1">
+                  <div className="font-semibold">Advanced</div>
+                  <div className="text-sm text-muted-foreground">A foreman runs triage, spec, build, verify, review and hand-off, with spec and preview approvals.</div>
+                </div>
+              </OptionCard>
+              {flow === "advanced" && (
+                <>
+                  <p className="pt-2 pb-2 text-base text-muted-foreground">People talk to the foreman; it dispatches the other agents. You can add custom agents later.</p>
+                  <OptionCard>
+                    <AgentTypeIcon type="FOREMAN" />
+                    <div className="flex-1">
+                      <div className="font-semibold">Foreman</div>
+                      <div className="text-sm text-muted-foreground">@{effectiveAlias} · always on. Routes work and talks to people.</div>
+                    </div>
+                    <Switch checked disabled aria-label="Foreman" />
+                  </OptionCard>
+                  {AGENT_TOGGLES.map((a) => (
+                    <OptionCard key={a.id}>
+                      <AgentTypeIcon type={a.type} />
+                      <div className="flex-1">
+                        <div className="font-semibold">{a.label}</div>
+                        <div className="text-sm text-muted-foreground">{a.description}</div>
+                      </div>
+                      <Switch checked={agents.includes(a.id)} onCheckedChange={(c) => setAgents(c ? [...agents, a.id] : agents.filter((x) => x !== a.id))} aria-label={a.label} />
+                    </OptionCard>
+                  ))}
+                </>
+              )}
             </div>
           )}
 
@@ -524,6 +544,7 @@ export function CreateWizard({ connections, takenAliases, templates }: { connect
                 [
                   ["Factory", `${name} (@${effectiveAlias})`, 1],
                   ["Code", forge === "none" ? "Custom setup commands" : `${FORGES.find((f) => f.id === forge)?.label}: ${repos.map((r) => `${r.owner}/${r.name}`).join(", ")}`, 0],
+                  ["Flow", flow === "simple" ? "Simple: one agent per request" : "Advanced: foreman and stages", 2],
                   ["Agents", ["Foreman", ...agents.map((a) => AGENT_TOGGLES.find((t) => t.id === a)!.label)].join(", "), 2],
                   ["Communications", chat.map((c) => CHATS.find((x) => x.id === c.type)!.label).join(", ") || "None", 3],
                   ["Issue tracker", tracker ? `${tracker.type === "linear" ? "Linear" : "Jira"}${tracker.keys.length ? ` (${tracker.keys.join(", ")})` : ""}` : "None", 4],

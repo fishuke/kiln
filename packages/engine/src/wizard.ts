@@ -26,6 +26,9 @@ export type CreateFactoryInput = {
   description?: string;
   avatar?: Attachment;
   repos: { owner: string; name: string; forge?: "github" | "gitlab"; deferred?: boolean }[];
+  /** `simple` (default): one agent works each request as a session. `advanced`: the foreman with triage, spec and review agents. */
+  flow?: "simple" | "advanced";
+  /** Advanced factories only. */
   agents?: Partial<Record<"triage" | "spec" | "implement" | "review", boolean>>;
   communications?: { slack?: boolean };
   tracker?: { type: "linear" | "jira"; scopes?: string[] };
@@ -56,7 +59,9 @@ export class FactoryWizard {
     if (!id) throw new KilnError("invalid_request", "the alias needs at least one letter or digit");
     const preset = PRESET_MODELS[input.costPreset ?? "quality"];
     const harness = input.harness ?? "claude-code";
-    const toggles = { triage: true, spec: true, implement: true, review: true, ...input.agents };
+    const flow = input.flow ?? "simple";
+    // A simple factory has one working agent; the foreman stays so people can still mention the factory.
+    const toggles = flow === "simple" ? { triage: false, spec: false, implement: true, review: false } : { triage: true, spec: true, implement: true, review: true, ...input.agents };
     const roles: DefaultAgentRole[] = ["foreman", ...(["triage", "spec", "implement", "review"] as const).filter((r) => toggles[r])];
     const tracker = input.tracker?.type;
     const slack = Boolean(input.communications?.slack);
@@ -71,6 +76,7 @@ export class FactoryWizard {
       ...(input.description ? { description: input.description } : {}),
       repositories: input.repos.map((r) => ({ ...(r.forge && r.forge !== "github" ? { forge: r.forge } : {}), owner: r.owner, name: r.name, ...(r.deferred ? { deferred: true } : {}) })),
       integrations,
+      flow,
       agentDefaults: { harness: { type: harness, model: preset.implement }, runner: "default", ...(input.workerHost ? { workerHost: input.workerHost } : {}) },
       scoring: { defaultModel: JUDGE_MODEL },
       selfImprovement: { enabled: input.selfImprovement ?? true, failedRunThreshold: 25, reviewers: { type: "admins" } },

@@ -37,11 +37,11 @@ describe("review risk", () => {
     expect(kiln.reviews.readyToMerge().map((w) => w.id)).toEqual([wi.id]);
   });
 
-  it("sensitive change: a review item for the code owners", async () => {
+  it("sensitive change: a review item for the requester", async () => {
     const { kiln, wi } = await handedOff("Fix the login form");
     expect(wi.review?.needsHuman).toBe(true);
     const gate = kiln.gates.list({ workItemId: wi.id, state: "open" })[0]!;
-    expect(gate).toMatchObject({ kind: "merge", title: 'Review "Fix the login form"', assignees: ["lead@acme.test"] });
+    expect(gate).toMatchObject({ kind: "merge", title: 'Review "Fix the login form"', assignees: ["po@acme.test"] });
     expect(kiln.reviews.readyToMerge()).toEqual([]);
   });
 });
@@ -87,9 +87,9 @@ describe("reviewing in Kiln", () => {
   it("request changes on the merge gate sends the note to the agents", async () => {
     const { kiln, wi } = await handedOff("Fix the login form");
     const gate = kiln.gates.list({ workItemId: wi.id, state: "open" })[0]!;
-    await kiln.gates.decide(gate.id, { decision: "reject", answer: "Save the ban list on every change", by: "lead@acme.test", via: "web" });
+    await kiln.gates.decide(gate.id, { decision: "reject", answer: "Save the ban list on every change", by: "po@acme.test", via: "web" });
     const back = await waitFor(kiln, wi.id, ["handed_off"]);
-    expect(back.conversation.some((m) => m.from === "lead@acme.test" && m.text === "Save the ban list on every change")).toBe(true);
+    expect(back.conversation.some((m) => m.from === "po@acme.test" && m.text === "Save the ban list on every change")).toBe(true);
     expect(kiln.runs.list({ workItemId: wi.id }).filter((r) => r.agent === "implement")).toHaveLength(2);
     expect(kiln.gates.list({ workItemId: wi.id, state: "open" }).filter((g) => g.kind === "merge")).toHaveLength(1);
   });

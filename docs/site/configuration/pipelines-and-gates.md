@@ -91,7 +91,7 @@ A gate pauses a work item until someone decides. Gate files live in `gates/<name
 ```yaml
 # gates/spec-approval.yaml
 kind: approval
-approvers: [requester, role:po]
+approvers: [requester]
 evidence: [spec, open_questions]
 nudge: 24h
 expire: 72h -> park
@@ -100,7 +100,7 @@ expire: 72h -> park
 | Key | Notes |
 | --- | --- |
 | `kind` | `approval`, `question`, `preview`, `merge` or `custom`. |
-| `approvers` | At least one. `requester` is the person who sent the work. `role:<name>` expands to the people in that role, set in Kiln's server configuration. Anything else is taken as a user ID or email. Only these people (and factory admins) can decide the gate. |
+| `approvers` | At least one. `requester` is the person who sent the work. Anything else is taken as a user ID or email. Approvers are who Kiln asks and reminds; any member or admin of the factory can also decide the gate. Kiln has no approver roles: an old `role:<name>` entry names nobody, and a gate left with no approvers goes to the requester. |
 | `evidence` | Labels for the evidence a decider needs. |
 | `nudge` | A duration (`30m`, `24h`, `3d`). Kiln reminds the approvers in the source thread at this interval. |
 | `expire` | A duration, optionally followed by `-> park`, `-> reject` or `-> approve`. Without an action, the gate parks the item. |
@@ -112,15 +112,15 @@ You can use these names without a file. A file with the same name replaces the b
 
 | Name | Kind | Approvers | Nudge | Expire |
 | --- | --- | --- | --- | --- |
-| `spec-approval` | approval | `requester`, `role:po` | 24h | `72h -> park` |
-| `preview-acceptance` | preview | `requester`, `role:po` | 24h | `72h -> park` |
-| `merge` | merge | `role:code-owners`, `requester` | 48h | none |
+| `spec-approval` | approval | `requester` | 24h | `72h -> park` |
+| `preview-acceptance` | preview | `requester` | 24h | `72h -> park` |
+| `merge` | merge | `requester` | 48h | none |
 
 The foreman's default path uses `spec-approval` and `preview-acceptance`. Hand-off always opens a `merge` gate.
 
 ### Deciding a gate
 
-A gate can be approved or rejected from the [inbox](../management/inbox.md), a reply in the source thread, the API or the Kiln MCP. All of them use the same code path and record who decided and through which surface. A reply in a Slack thread or on an issue or pull request decides a gate only when its author is one of the gate's assignees, or the gate has none. See [Who may decide from a reply](automations.md#who-may-decide-from-a-reply). Only question gates take free-text answers.
+A gate can be approved or rejected from the [inbox](../management/inbox.md), a reply in the source thread, the API or the Kiln MCP. All of them use the same code path and record who decided and through which surface. A reply in a Slack thread or on an issue or pull request decides a gate only when its author is one of the gate's assignees or a member or admin of the factory, or the gate has none. See [Who may decide from a reply](automations.md#who-may-decide-from-a-reply). Only question gates take free-text answers.
 
 | Decision | Spec gate | Preview gate | Question gate | Merge gate |
 | --- | --- | --- | --- | --- |

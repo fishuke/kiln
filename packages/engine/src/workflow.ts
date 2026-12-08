@@ -1454,7 +1454,7 @@ export class Workflow {
     const riskState = await this.diffSummary(wi);
     const risk = await runDecision("review-risk", r.parsed.decisions["review-risk"] ?? BUILTIN_DECISIONS["review-risk"]!, riskState, this.k.decide);
     this.k.logDecision(risk, riskState, { workItemId: wi.id });
-    const reviewers = risk.action === "code_owners" ? (this.k.options.roles?.["code-owners"] ?? []) : [wi.requester];
+    const reviewers = [wi.requester];
     const run = await this.agentRun(wi, stage.agent!, stage.id, this.briefing(wi, ["", `Review the pull request ${wi.pr?.url ?? ""} adversarially. Report findings; do not post them yourself.`]), { push: false });
     const res = (run.result ?? {}) as { verdict?: string; findings?: string[] };
     const verdict = res.verdict ?? "accepted";

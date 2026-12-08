@@ -451,7 +451,7 @@ Before it starts new work, Kiln checks whether a comment, reply or session messa
 
 ### Who may decide from a reply
 
-Text in a thread or comment is content, not authority. A reply approves, rejects or answers a gate only when its author is one of the gate's assignees, or the gate has no assignees. Otherwise the reply is treated like any other message.
+Text in a thread or comment is content, not authority. A reply approves, rejects or answers a gate only when its author is one of the gate's assignees or a member or admin of the factory, or the gate has no assignees. Otherwise the reply is treated like any other message.
 
 Gate assignees are people, such as `po@acme.test`, while chat tools and forges report their own user IDs. [Linked accounts](../integrations/connections.md#linked-accounts) map them, and so does the server option `identities`, keyed by `<provider>:<user>`:
 
@@ -558,7 +558,7 @@ Validation checks every policy expression, that it only reads questions and stat
 | `triage` | `kind` (feature, bug, chore, incident, question), `size` (xs, s, m, l, xl), `duplicate_of_recent` | `duplicate: duplicate_of_recent >= 0.85` | Kiln uses kind and size when both top answers are at least 0.6; otherwise the triage agent decides. `duplicate` adds a note to the thread. |
 | `foreman-routing` | `next_stage`, `needs_spec`, `needs_human` | `ask_human: needs_human >= 0.85`, `skip_spec: needs_spec <= 0.15` | Kiln reads `needs_spec` directly: 0.85 or more means a spec, 0.15 or less means none, anything else goes to the foreman agent. |
 | `spec-check` | `is_testable`, `is_ambiguous` per acceptance criterion | `reject: is_testable < 0.5 or is_ambiguous >= 0.5` | Rejected criteria are sent back to the spec agent once, and any that still fail are listed on the spec gate. |
-| `review-risk` | `risk_tier` (low, medium, high), `touches_sensitive_area`; sees the PR's changed files and line counts | `code_owners: risk_tier.high >= 0.5 or touches_sensitive_area >= 0.7`, `skip_review: risk_tier.low >= 0.8 and touches_sensitive_area < 0.3` | `code_owners` assigns the review to the `code-owners` role instead of the requester. `skip_review` (when the reviewer agent also accepts) opens no review item; the PR waits under Ready to merge. If the check fails, `code_owners` applies. |
+| `review-risk` | `risk_tier` (low, medium, high), `touches_sensitive_area`; sees the PR's changed files and line counts | `code_owners: risk_tier.high >= 0.5 or touches_sensitive_area >= 0.7`, `skip_review: risk_tier.low >= 0.8 and touches_sensitive_area < 0.3` | `code_owners` opens a review item for the requester. `skip_review` (when the reviewer agent also accepts) opens no review item; the PR waits under Ready to merge. If the check fails, `code_owners` applies. |
 | `model-router` | `complexity` (easy, medium, hard) | `easy: complexity.easy >= 0.8`, `hard: complexity.hard >= 0.6` | Picks the model of a `complexity` router. |
 | `failure-category` | `failure_category` (instructions, skills, tooling, model, app_code, flaky) | none | Groups failed runs before self-improvement. |
 | `inbox-urgency` | `urgency` (score 0–1) | `urgent: urgency >= 0.8` | Orders the inbox. |
@@ -1448,7 +1448,7 @@ A gate pauses a work item until someone decides. Gate files live in `gates/<name
 ```yaml
 # gates/spec-approval.yaml
 kind: approval
-approvers: [requester, role:po]
+approvers: [requester]
 evidence: [spec, open_questions]
 nudge: 24h
 expire: 72h -> park
@@ -1457,7 +1457,7 @@ expire: 72h -> park
 | Key | Notes |
 | --- | --- |
 | `kind` | `approval`, `question`, `preview`, `merge` or `custom`. |
-| `approvers` | At least one. `requester` is the person who sent the work. `role:<name>` expands to the people in that role, set in Kiln's server configuration. Anything else is taken as a user ID or email. Only these people (and factory admins) can decide the gate. |
+| `approvers` | At least one. `requester` is the person who sent the work. Anything else is taken as a user ID or email. Approvers are who Kiln asks and reminds; any member or admin of the factory can also decide the gate. Kiln has no approver roles: an old `role:<name>` entry names nobody, and a gate left with no approvers goes to the requester. |
 | `evidence` | Labels for the evidence a decider needs. |
 | `nudge` | A duration (`30m`, `24h`, `3d`). Kiln reminds the approvers in the source thread at this interval. |
 | `expire` | A duration, optionally followed by `-> park`, `-> reject` or `-> approve`. Without an action, the gate parks the item. |
@@ -1469,15 +1469,15 @@ You can use these names without a file. A file with the same name replaces the b
 
 | Name | Kind | Approvers | Nudge | Expire |
 | --- | --- | --- | --- | --- |
-| `spec-approval` | approval | `requester`, `role:po` | 24h | `72h -> park` |
-| `preview-acceptance` | preview | `requester`, `role:po` | 24h | `72h -> park` |
-| `merge` | merge | `role:code-owners`, `requester` | 48h | none |
+| `spec-approval` | approval | `requester` | 24h | `72h -> park` |
+| `preview-acceptance` | preview | `requester` | 24h | `72h -> park` |
+| `merge` | merge | `requester` | 48h | none |
 
 The foreman's default path uses `spec-approval` and `preview-acceptance`. Hand-off always opens a `merge` gate.
 
 ### Deciding a gate
 
-A gate can be approved or rejected from the [inbox](../management/inbox.md), a reply in the source thread, the API or the Kiln MCP. All of them use the same code path and record who decided and through which surface. A reply in a Slack thread or on an issue or pull request decides a gate only when its author is one of the gate's assignees, or the gate has none. See [Who may decide from a reply](automations.md#who-may-decide-from-a-reply). Only question gates take free-text answers.
+A gate can be approved or rejected from the [inbox](../management/inbox.md), a reply in the source thread, the API or the Kiln MCP. All of them use the same code path and record who decided and through which surface. A reply in a Slack thread or on an issue or pull request decides a gate only when its author is one of the gate's assignees or a member or admin of the factory, or the gate has none. See [Who may decide from a reply](automations.md#who-may-decide-from-a-reply). Only question gates take free-text answers.
 
 | Decision | Spec gate | Preview gate | Question gate | Merge gate |
 | --- | --- | --- | --- | --- |
@@ -1571,9 +1571,9 @@ Codex and OpenCode report cost after each turn, so Kiln can stop them during a r
 
 ## Who may decide
 
-Who may approve a gate is set by the gate's `approvers` (see [Pipelines and gates](pipelines-and-gates.md#gates)) and by the scopes on the person's token (see [Admin, RBAC and audit](../management/admin-rbac-audit.md)).
+Who Kiln asks to approve a gate is set by its `approvers` (see [Pipelines and gates](pipelines-and-gates.md#gates)); who may decide it comes from the scopes on the person's token (see [Admin, RBAC and audit](../management/admin-rbac-audit.md)).
 
-Both must hold. A person needs the gate's `decide:*` scope on the factory, and must be one of the gate's assignees, on every surface: web, API, CLI, MCP, Slack, Discord and Teams. A gate without assignees can be decided by anyone with the scope. A token with `admin` on the factory may decide any of its gates. Anyone else gets HTTP 403, and a message from them in the task's thread joins the conversation instead of answering an open question.
+Kiln has no approver roles. Through the web, API, CLI and MCP, anyone with the gate's `decide:*` scope on the factory decides it: every factory member (User and up) and admin has it. A reply in Slack, Discord or Teams decides a gate when its author is one of the gate's assignees or a member or admin of the factory, or the gate has no assignees. Anyone else gets HTTP 403, and a message from them in the task's thread joins the conversation instead of answering an open question.
 
 ## Related pages
 
@@ -3234,7 +3234,7 @@ Self-improvement cannot change `policies/` or `gates/`, drops changes to any `pr
 
 ### Content is not a source of permissions
 
-Text in issues, tickets and Slack messages becomes the work item's request, never its permissions. What an agent may do comes from the definition, the run token and the gates. A reply in a thread or comment decides a gate only when its author is one of the gate's assignees, matched through the server's `identities` map.
+Text in issues, tickets and Slack messages becomes the work item's request, never its permissions. What an agent may do comes from the definition, the run token and the gates. A reply in a thread or comment decides a gate only when its author is one of the gate's assignees or a member or admin of the factory, matched through the server's `identities` map.
 
 ### Everything is audited
 
@@ -3878,15 +3878,9 @@ Runs use your own model keys. Store `CLAUDE_CODE_OAUTH_TOKEN` (a Claude subscrip
 
 Gate assignees are people, such as `po@acme.test`. To let replies in Slack or on issues decide gates, people link their Slack, GitHub, Linear, Jira, Discord, Teams, GitLab or Azure DevOps accounts in user settings. See [Linked accounts](../management/teams-and-users.md#linked-accounts). The server option `identities` still works as a fallback. It is keyed by `<provider>:<user>`, for example `slack:U024BE7LH` → `po@acme.test`. See [Who may decide from a reply](../configuration/automations.md#who-may-decide-from-a-reply).
 
-### Roles
+### Admins
 
-Gates name approvers by role, such as `role:po` or `role:code-owners`. Kiln's server configuration maps each role to people. Kiln uses these roles:
-
-| Role          | Used by                                        |
-| ------------- | ---------------------------------------------- |
-| `po`          | Built-in spec and preview gates                |
-| `code-owners` | The built-in merge gate, and high-risk reviews |
-| `admins`      | Inbox items that have no other recipient       |
+Kiln has no approver roles: the requester and any member or admin of a factory approve and merge its work. `KILN_ADMINS` is a comma-separated list of emails that get inbox items with no other recipient and review factory merge-gate changes. An older `KILN_ROLES` value still supplies its `admins=` entry; its other roles are ignored.
 
 ### Sandboxes
 
@@ -4411,7 +4405,7 @@ Replies in the work's thread continue it. With `autoRespondToThreadReplies: fals
 
 ## Decisions
 
-Buttons with the custom IDs `kiln:approve:<gate id>` and `kiln:reject:<gate id>` decide a gate. Only the gate's assignees can use them. Run `/kiln prompt: sign in` to link your Discord account so Kiln knows who you are.
+Buttons with the custom IDs `kiln:approve:<gate id>` and `kiln:reject:<gate id>` decide a gate. Only the gate's assignees and the factory's members and admins can use them. Run `/kiln prompt: sign in` to link your Discord account so Kiln knows who you are.
 
 ## Related pages
 
@@ -5146,7 +5140,7 @@ Reply in the thread to act on the work item:
 | `reject`, `changes:` or `request changes` | Rejects it. The rest of your message is the feedback. |
 | Anything else | Answers an open question. If there is none and an agent is running on the work item, it steers that agent. Otherwise it is added to the conversation for the next agent run. |
 
-Approve, reject and answer only count when you are one of the gate's assignees, or the gate has none. Kiln matches your Slack user to a person through a [linked account](connections.md#linked-accounts) (mention the app with `sign in`, or DM it `sign in`) or the server's `identities` map, for example `slack:U024BE7LH` to `po@acme.test`. Without a mapping, your Slack user ID must itself be an assignee. Replies that cannot decide the gate are handled like other text. See [Who may decide from a reply](../configuration/automations.md#who-may-decide-from-a-reply).
+Approve, reject and answer only count when you are one of the gate's assignees or a member or admin of the factory, or the gate has none. Kiln matches your Slack user to a person through a [linked account](connections.md#linked-accounts) (mention the app with `sign in`, or DM it `sign in`) or the server's `identities` map, for example `slack:U024BE7LH` to `po@acme.test`. Without a mapping, your Slack user ID must itself be an assignee. Replies that cannot decide the gate are handled like other text. See [Who may decide from a reply](../configuration/automations.md#who-may-decide-from-a-reply).
 
 Decisions from Slack are recorded with your person (or Slack user ID) and `slack` as the surface, exactly like decisions from the web.
 
@@ -5363,7 +5357,7 @@ The inbox, Slack and issue replies, the API and the Kiln MCP all call the same d
 
 The decision is added to the work item's conversation and counted as a human touch, and the audit log gets an entry. Deciding a gate that is already closed changes nothing.
 
-A reply in Slack or on an issue or pull request decides a gate only when its author is one of the gate's assignees, or the gate has none. See [Who may decide from a reply](../configuration/automations.md#who-may-decide-from-a-reply).
+A reply in Slack or on an issue or pull request decides a gate only when its author is one of the gate's assignees or a member or admin of the factory, or the gate has none. See [Who may decide from a reply](../configuration/automations.md#who-may-decide-from-a-reply).
 
 Only question gates take free-text answers. To decide through the inbox, the API or the MCP, your token needs the matching scope for the factory:
 
@@ -5760,8 +5754,8 @@ Team-managed model keys (Anthropic, OpenAI, OpenRouter, Bedrock) are team secret
 
 | Factory role | Can                                                                                                                                                                      | Scopes                                                             |
 | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------ |
-| User         | See the factory, send work, decide spec, preview and question gates, propose memories.                                                                                   | `read`, `send`, `decide:spec`, `decide:preview`, `decide:question` |
-| Editor       | Everything a User can, plus edit the definition, agents, repos and automations, attach secrets, MCP servers and runners, and confirm merges.                             | adds `definitions:write`, `decide:merge`                           |
+| User         | See the factory, send work, approve and merge (decide every gate), propose memories.                                                                                     | `read`, `send`, `decide:spec`, `decide:preview`, `decide:question`, `decide:merge` |
+| Editor       | Everything a User can, plus edit the definition, agents, repos and automations, and attach secrets, MCP servers and runners.                                             | adds `definitions:write`                                           |
 | Admin        | Everything, including factory members and forcing a definition change that waits for a second approval (`POST /api/v1/proposals/<id>/approve` with `{ "force": true }`). | `admin`                                                            |
 
 Team owners and admins are always Admin. Members get the team's `defaultFactoryRole`, or a higher role from a factory membership. Manage factory memberships with `GET`, `POST`, `PATCH` and `DELETE /api/v1/factories/<id>/members`. The person must be in the factory's team first.
@@ -6729,7 +6723,7 @@ All surfaces record the same decision, with who decided and through which surfac
 
 | Surface | How |
 | --- | --- |
-| Slack thread, or a comment on the Linear, Jira or GitHub issue | Reply starting with `approve`, `approved`, `lgtm`, `ship it` or `accept`. To reject, start with `reject`, `changes:` or `request changes`, followed by your feedback. This works only when you are one of the gate's assignees; ask your admin to map your Slack or tracker user to you. |
+| Slack thread, or a comment on the Linear, Jira or GitHub issue | Reply starting with `approve`, `approved`, `lgtm`, `ship it` or `accept`. To reject, start with `reject`, `changes:` or `request changes`, followed by your feedback. This works only when you are one of the gate's assignees or a member or admin of the factory; ask your admin to map your Slack or tracker user to you. |
 | Inbox | Open the gate and approve or reject. |
 | API or Kiln MCP | `decide_gate`, with a token that has `decide:spec` or `decide:preview` for the factory. See the [MCP reference](../developer-tools/mcp.md). |
 

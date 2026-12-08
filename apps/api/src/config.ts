@@ -167,7 +167,7 @@ export function kilnFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfig 
     sandboxUrl: sandboxUrl(env, publicUrl, backend),
     allowUnsignedWebhooks,
     webUrl: env.KILN_WEB_URL ?? "http://localhost:3000",
-    roles: parseRoles(env.KILN_ROLES ?? "po=po@kiln.local;code-owners=lead@kiln.local;admins=admin@kiln.local"),
+    admins: parseAdmins(env),
     secretKey: env.KILN_SECRET_KEY,
     previousSecretKey: env.KILN_SECRET_KEY_PREVIOUS || undefined,
     storageRoot: join(dataDir, "storage"),
@@ -271,16 +271,11 @@ export function adaptersFromEnv(env: NodeJS.ProcessEnv): IntegrationAdapters {
   return adapters;
 }
 
-function parseRoles(spec: string): Record<string, string[]> {
-  return Object.fromEntries(
-    spec
-      .split(";")
-      .filter(Boolean)
-      .map((p) => {
-        const [role, users] = p.split("=");
-        return [role!.trim(), (users ?? "").split(",").map((u) => u.trim()).filter(Boolean)];
-      }),
-  );
+/** KILN_ADMINS is a comma-separated list. The `admins=` entry of the retired KILN_ROLES still works so older deployments keep their admins. */
+export function parseAdmins(env: Record<string, string | undefined>): string[] {
+  const legacy = /(?:^|;)\s*admins=([^;]*)/.exec(env.KILN_ROLES ?? "")?.[1];
+  const spec = env.KILN_ADMINS ?? legacy ?? "admin@kiln.local";
+  return spec.split(",").map((u) => u.trim()).filter(Boolean);
 }
 
 /**

@@ -90,7 +90,7 @@ Reply in the thread to act on the work item:
 | `reject`, `changes:` or `request changes` | Rejects it. The rest of your message is the feedback. |
 | Anything else | Answers an open question. If there is none and an agent is running on the work item, it steers that agent. Otherwise it is added to the conversation for the next agent run. |
 
-Approve, reject and answer only count when you are one of the gate's assignees, or the gate has none. Kiln matches your Slack user to a person through a [linked account](connections.md#linked-accounts) (mention the app with `sign in`, or DM it `sign in`) or the server's `identities` map, for example `slack:U024BE7LH` to `po@acme.test`. Without a mapping, your Slack user ID must itself be an assignee. Replies that cannot decide the gate are handled like other text. See [Who may decide from a reply](../configuration/automations.md#who-may-decide-from-a-reply).
+Approve, reject and answer only count when you are one of the gate's assignees or a member or admin of the factory, or the gate has none. Kiln matches your Slack user to a person through a [linked account](connections.md#linked-accounts) (mention the app with `sign in`, or DM it `sign in`) or the server's `identities` map, for example `slack:U024BE7LH` to `po@acme.test`. Without a mapping, your Slack user ID must itself be an assignee. Replies that cannot decide the gate are handled like other text. See [Who may decide from a reply](../configuration/automations.md#who-may-decide-from-a-reply).
 
 Decisions from Slack are recorded with your person (or Slack user ID) and `slack` as the surface, exactly like decisions from the web.
 

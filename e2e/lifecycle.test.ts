@@ -34,9 +34,9 @@ describe("work item lifecycle, end to end", () => {
     expect(wi.state).toBe("awaiting_preview");
     expect(wi.previewUrl).toMatch(/^https:\/\/pr-\d+\.web\.preview\.test$/);
     expect([...previews.deployments.values()][0]!.env).toEqual({ API_URL: "https://api.preview.test" });
-    const preview = kiln.gates.inbox("po@acme.test").find((g) => g.kind === "preview")!;
+    const preview = kiln.gates.inbox("alice").find((g) => g.kind === "preview")!;
     expect(preview.question).toContain("| AC1 | passed |");
-    await kiln.gates.decide(preview.id, { decision: "approve", by: "po@acme.test", via: "web" });
+    await kiln.gates.decide(preview.id, { decision: "approve", by: "alice", via: "web" });
 
     wi = await waitFor(kiln, id, ["handed_off", "blocked"]);
     expect(wi.state).toBe("handed_off");

@@ -177,7 +177,7 @@ Before it starts new work, Kiln checks whether a comment, reply or session messa
 
 ### Who may decide from a reply
 
-Text in a thread or comment is content, not authority. A reply approves, rejects or answers a gate only when its author is one of the gate's assignees, or the gate has no assignees. Otherwise the reply is treated like any other message.
+Text in a thread or comment is content, not authority. A reply approves, rejects or answers a gate only when its author is one of the gate's assignees or a member or admin of the factory, or the gate has no assignees. Otherwise the reply is treated like any other message.
 
 Gate assignees are people, such as `po@acme.test`, while chat tools and forges report their own user IDs. [Linked accounts](../integrations/connections.md#linked-accounts) map them, and so does the server option `identities`, keyed by `<provider>:<user>`:
 

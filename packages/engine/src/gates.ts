@@ -12,9 +12,9 @@ export function durationMs(s: string): number {
 }
 
 export const BUILTIN_GATES: Record<string, GateDef> = {
-  "spec-approval": { kind: "approval", approvers: ["requester", "role:po"], evidence: ["spec", "open_questions"], nudge: "24h", expire: "72h -> park" },
-  "preview-acceptance": { kind: "preview", approvers: ["requester", "role:po"], evidence: ["preview", "videos"], nudge: "24h", expire: "72h -> park" },
-  merge: { kind: "merge", approvers: ["role:code-owners", "requester"], nudge: "48h" },
+  "spec-approval": { kind: "approval", approvers: ["requester"], evidence: ["spec", "open_questions"], nudge: "24h", expire: "72h -> park" },
+  "preview-acceptance": { kind: "preview", approvers: ["requester"], evidence: ["preview", "videos"], nudge: "24h", expire: "72h -> park" },
+  merge: { kind: "merge", approvers: ["requester"], nudge: "48h" },
 };
 
 /** `override`: the caller checked that `by` may decide any gate of this factory (a factory admin, or the server itself). */
@@ -44,9 +44,10 @@ export class GateService {
     const out = new Set<string>();
     for (const a of approvers) {
       if (a === "requester") out.add(wi.requester);
-      else if (a.startsWith("role:")) for (const u of this.k.options.roles?.[a.slice(5)] ?? []) out.add(u);
-      else out.add(a);
+      // Kiln has no approver roles; a leftover `role:<name>` from an older definition names nobody.
+      else if (!a.startsWith("role:")) out.add(a);
     }
+    if (!out.size) out.add(wi.requester);
     return [...out];
   }
 
@@ -95,9 +96,14 @@ export class GateService {
     return gate;
   }
 
-  /** A gate with assignees is decided by one of them; a gate without assignees by anyone who can reach it. */
-  mayDecide(gate: Pick<Gate, "assignees">, by: string): boolean {
-    return gate.assignees.length === 0 || gate.assignees.includes(by);
+  /**
+   * Kiln has no approver roles: a gate's assignees, and any member or admin of its factory, decide it.
+   * A gate without assignees is decided by anyone who can reach it.
+   */
+  mayDecide(gate: Pick<Gate, "assignees"> & { factory?: string }, by: string): boolean {
+    if (gate.assignees.length === 0 || gate.assignees.includes(by)) return true;
+    const user = this.k.users.byEmail(by) ?? this.k.users.get(by);
+    return Boolean(gate.factory && user && this.k.teams.factoryRole(user.id, gate.factory));
   }
 
   /** Approve, reject or answer from any surface (web, Slack, MCP, CLI): one code path, one result. */
@@ -105,7 +111,7 @@ export class GateService {
     const gate = this.get(id);
     if (!gate) throw new Error(`unknown gate ${id}`);
     if (gate.state !== "open") return gate;
-    if (!d.override && !this.mayDecide(gate, d.by)) throw new KilnError("not_authorized", `only the gate's assignees (${gate.assignees.join(", ")}) can decide "${gate.title}"`);
+    if (!d.override && !this.mayDecide(gate, d.by)) throw new KilnError("not_authorized", `only the gate's assignees (${gate.assignees.join(", ")}) or the factory's members can decide "${gate.title}"`);
     const wi = this.k.workflow.get(gate.workItemId);
     if (d.decision === "answer" && gate.kind !== "question") throw new Error("only question gates take answers");
     const next: Gate = {

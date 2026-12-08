@@ -72,7 +72,7 @@ Self-improvement cannot change `policies/` or `gates/`, drops changes to any `pr
 
 ### Content is not a source of permissions
 
-Text in issues, tickets and Slack messages becomes the work item's request, never its permissions. What an agent may do comes from the definition, the run token and the gates. A reply in a thread or comment decides a gate only when its author is one of the gate's assignees, matched through the server's `identities` map.
+Text in issues, tickets and Slack messages becomes the work item's request, never its permissions. What an agent may do comes from the definition, the run token and the gates. A reply in a thread or comment decides a gate only when its author is one of the gate's assignees or a member or admin of the factory, matched through the server's `identities` map.
 
 ### Everything is audited
 

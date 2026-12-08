@@ -1,5 +1,5 @@
 kind: preview
-approvers: [requester, role:po]
+approvers: [requester]
 evidence: [preview, videos]
 nudge: 24h
 expire: 72h -> park

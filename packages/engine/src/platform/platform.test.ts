@@ -365,4 +365,19 @@ describe("identity mapping", () => {
     kiln.users.unlink(po.id, "slack");
     expect(kiln.users.resolveIdentity("slack", "U_PO")).toBe("U_PO");
   });
+
+  it("any member of the factory approves, not only the requester; a non-member cannot", async () => {
+    const { kiln } = createTestKiln();
+    const team = kiln.teams.ensureDefaultTeam();
+    const member = kiln.accounts.signup({ email: "dev@acme.test", password: pw }, { openSignup: true }).user;
+    kiln.teams.addMember(team.id, member.id, "member", "test");
+    kiln.users.link(member.id, "slack", "U_DEV");
+    const slack = (id: string, ts: string, text: string, user: string, thread?: string) => normalizeSlack({ type: "event_callback", event_id: id, event: { type: thread ? "message" : "app_mention", channel: "C", ts, thread_ts: thread, user, text } })!;
+    const { started } = await kiln.automations.handle(slack("A", "1.0", "@webapp add exports\n- CSV export\n- PDF export", "U_REQ"));
+    await waitFor(kiln, started[0]!.id, ["awaiting_spec"]);
+    await kiln.automations.handle(slack("B", "1.1", "approve", "U_STRANGER", "1.0"));
+    expect(kiln.workflow.get(started[0]!.id)!.state).toBe("awaiting_spec");
+    await kiln.automations.handle(slack("C", "1.2", "approve", "U_DEV", "1.0"));
+    expect(kiln.gates.list({ workItemId: started[0]!.id }).find((g) => g.kind === "spec")).toMatchObject({ state: "approved", decidedBy: "dev@acme.test" });
+  });
 });

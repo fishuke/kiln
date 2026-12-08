@@ -6,15 +6,15 @@ export type TeamRole = (typeof TEAM_ROLES)[number];
 
 /**
  * Roles on one factory.
- * - user: view, run work, decide spec/preview/question gates, propose definition changes (memories)
- * - editor: edit the definition, agents, repos, automations; attach secrets, MCPs, runners; confirm merges
+ * - user: view, run work, approve and merge (decide every gate), propose definition changes (memories)
+ * - editor: also edit the definition, agents, repos, automations; attach secrets, MCPs, runners
  * - admin: everything, including members and deleting the factory
  */
 export const FACTORY_ROLES = ["user", "editor", "admin"] as const;
 export type FactoryRole = (typeof FACTORY_ROLES)[number];
 
 export const FACTORY_ROLE_SCOPES: Record<FactoryRole, Scope[]> = {
-  user: ["read", "send", "decide:spec", "decide:preview", "decide:question"],
+  user: ["read", "send", "decide:spec", "decide:preview", "decide:question", "decide:merge"],
   editor: ["read", "send", "decide:spec", "decide:preview", "decide:question", "decide:merge", "definitions:write"],
   admin: ["admin"],
 };

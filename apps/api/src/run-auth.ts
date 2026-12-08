@@ -11,8 +11,9 @@ export function isPublicPath(path: string): boolean {
 
 /**
  * Agents call the API (and the Kiln MCP server) with their run token. It acts as `agent:<name>`
- * with read and send on its own factory only, and only on its own task and run tree: no
- * decisions, no definition writes, no other tasks.
+ * with read and send on its own factory only. It may read the other tasks of its factory (triage
+ * reads a candidate duplicate before it says so), but it acts only on its own task and run tree:
+ * no decisions, no definition writes, no writes to other tasks.
  */
 export function runTokenAuth(kiln: Kiln, raw: string | undefined): { token: ApiToken; principal: RunPrincipal } | undefined {
   if (!raw?.startsWith("krt_")) return undefined;
@@ -59,7 +60,9 @@ const ALLOWED: { method: string; path: RegExp; check?: "run" | "task" | "factory
   { method: "GET", path: /^\/api\/v1\/runs$/ },
   { method: "GET", path: /^\/api\/v1\/work-items\/([^/]+)$/, check: "task" },
   { method: "POST", path: /^\/api\/v1\/work-items\/([^/]+)\/messages$/, check: "task" },
-  { method: "GET", path: /^\/api\/v1\/factories\/[^/]+\/tasks\/([^/]+)(\/outputs)?$/, check: "task" },
+  // Reading a task, its outputs, a lookup or a list stays inside the token's factory (the routes check read on the task's factory).
+  { method: "GET", path: /^\/api\/v1\/factories\/([^/]+)\/tasks\/[^/]+(\/outputs)?$/, check: "factory" },
+  { method: "GET", path: /^\/api\/v1\/tasks(\/lookup)?$/ },
   { method: "POST", path: /^\/api\/v1\/factories\/[^/]+\/tasks\/([^/]+)\/complete$/, check: "task" },
   { method: "GET", path: /^\/api\/v1\/gates\/([^/]+)$/ },
   // A Studio App's run uses its Context's tools; the route takes the App from the run and the permission from who prompted its turn.

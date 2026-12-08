@@ -79,6 +79,18 @@ function specOverview(spec: NonNullable<WorkItem["spec"]>): string[] {
   return [...parts.flatMap(([label, text]) => [`${label}: ${text!.trim()}`, ""]), "Acceptance criteria:"];
 }
 
+/** The start of a task's description for a one-line list entry: ` — <first 160 characters>`, or nothing. */
+function excerpt(body: string | undefined, max = 160): string {
+  const flat = (body ?? "").replace(/\s+/g, " ").trim();
+  if (!flat) return "";
+  return ` — ${flat.length > max ? `${flat.slice(0, max - 1)}…` : flat}`;
+}
+
+/** Both tasks come from the same scheduled automation: a recurring task that repeats on purpose. */
+function sameSchedule(a: WorkItem, b: WorkItem): boolean {
+  return Boolean(a.source.automation) && a.source.automation === b.source.automation && (a.source.provider === "schedule" || b.source.provider === "schedule");
+}
+
 function section(title: string, items: string[] | undefined): string[] {
   return items?.length ? [`${title}:`, ...items.map((i) => `- ${i}`)] : [];
 }
@@ -995,9 +1007,9 @@ export class Workflow {
       wi.triage = { kind: kind.option, size: size.option, confidence: Math.min(kind.p, size.p) };
     } else if (stage.agent) {
       const open = this.list({ factory: wi.factory })
-        .filter((w) => w.id !== wi.id && isActive(w.state) && !w.deletedAt && !w.duplicateOf)
+        .filter((w) => w.id !== wi.id && isActive(w.state) && !w.deletedAt && !w.duplicateOf && !sameSchedule(wi, w))
         .slice(0, 30)
-        .map((w) => `- ${w.id}: ${w.title}${w.trackerKey ? ` (${w.trackerKey})` : ""}`);
+        .map((w) => `- ${w.id}: ${w.title}${w.trackerKey ? ` (${w.trackerKey})` : ""}${excerpt(w.body)}`);
       const run = await this.agentRun(
         wi,
         stage.agent,
@@ -1005,7 +1017,15 @@ export class Workflow {
         this.briefing(wi, [
           "",
           "Triage this request: classify kind and size, look for duplicates, and summarize the cause or scope.",
-          ...(open.length ? ["", "Open tasks in this factory. If this request is the same incident or work as one of them, set duplicateOf to that task id:", ...open] : []),
+          ...(open.length
+            ? [
+                "",
+                "Open tasks in this factory. If this request is the same incident or work as one of them, set duplicateOf to that task id.",
+                "A similar title is not enough: read the task (get_task) and compare what both ask for. If you cannot read it, or they ask for different things, leave duplicateOf unset.",
+                "Scheduled tasks repeat on purpose: a new run of a schedule is never a duplicate of its earlier runs.",
+                ...open,
+              ]
+            : []),
           ...(repos.length > 1
             ? this.changeSets(wi)
               ? ["", "Set repos to every repository (owner/name) this request needs to change, most important first:", ...repos.map((x) => `- ${x.owner}/${x.name}${x.description ? `: ${x.description}` : ""}`)]
@@ -1022,13 +1042,15 @@ export class Workflow {
     }
     // Triage found an open task for the same incident: fold this one into it.
     const dupOf = wi.triage.duplicateOf;
-    const target = dupOf ? this.list({ factory: wi.factory }).find((w) => w.id !== wi.id && (w.id === dupOf || (w.trackerKey && w.trackerKey === dupOf)) && isActive(w.state) && !w.deletedAt && !w.duplicateOf) : undefined;
+    const target = dupOf ? this.list({ factory: wi.factory }).find((w) => w.id !== wi.id && (w.id === dupOf || (w.trackerKey && w.trackerKey === dupOf)) && isActive(w.state) && !w.deletedAt && !w.duplicateOf && !sameSchedule(wi, w)) : undefined;
+    // A new run of a schedule repeats its earlier runs on purpose: not a duplicate.
+    if (dupOf && !target && this.list({ factory: wi.factory }).some((w) => w.id === dupOf && sameSchedule(wi, w))) wi.triage.duplicateOf = undefined;
     if (target && this.k.dedupe.config(wi.factory).enabled) {
       this.save(wi);
       await this.foldInto(wi.id, target.id);
       return "done";
     }
-    if (outcome.action === "duplicate" || wi.triage.duplicateOf) {
+    if ((outcome.action === "duplicate" && wi.source.provider !== "schedule") || wi.triage.duplicateOf) {
       this.say(wi, "foreman", "foreman", `This may duplicate ${wi.triage.duplicateOf ?? "a recent issue"}; continuing unless told otherwise.`);
     }
     await this.chooseRepo(wi, agentRepo);

@@ -1514,6 +1514,41 @@ describe("pipeline triage fast path", () => {
   it("skips the triage agent by default when the decision is confident", async () => {
     expect(await triageRuns()).toHaveLength(0);
   });
+
+  it("shows triage each open task's description and asks it to read a task before calling it a duplicate", async () => {
+    const { kiln } = createTestKiln({ tree: withPipeline(false), decide: { primary: new FakeProvider([confident, heuristicRule]) }, preview: false });
+    const older = await kiln.workflow.create({ factory: "webapp", title: "Check vulnerabilities.", body: "Run the dependency audit\nfor the web app only.", source: { provider: "api" }, requester: "a@acme.test", dedupe: false });
+    const wi = await kiln.workflow.create({ factory: "webapp", title: "Fix the open Dependabot alerts", body: "", source: { provider: "api" }, requester: "a@acme.test", pipeline: "service", dedupe: false });
+    await kiln.workflow.advance(wi.id);
+    const prompt = kiln.runs.list({ workItemId: wi.id }).find((r) => r.agent === "triage")!.startState.prompt;
+    expect(prompt).toContain(`- ${older.id}: Check vulnerabilities. — Run the dependency audit for the web app only.`);
+    expect(prompt).toContain("A similar title is not enough: read the task (get_task)");
+  });
+
+  it("never folds a new run of a scheduled task into its earlier run, but still folds other duplicates", async () => {
+    let first = "";
+    const agents = fakeAgents();
+    // A triage agent that judges by title alone and calls every request a duplicate of the first task.
+    const triage = new FakeHarness(async ({ opts }) => {
+      await opts.sandbox.writeFile(opts.cwd ? `${opts.cwd}/.kiln/result.json` : ".kiln/result.json", JSON.stringify({ kind: "chore", size: "s", duplicateOf: first }));
+      return { summary: "triaged" };
+    });
+    const run = async (source: { provider: "schedule" | "api"; automation?: string }) => {
+      const { kiln } = createTestKiln({ tree: withPipeline(false), decide: { primary: new FakeProvider([confident, heuristicRule]) }, preview: false, harness: (type, agentType) => (agentType === "TRIAGE" ? triage : agents(type, agentType)) });
+      const a = await kiln.workflow.create({ factory: "webapp", title: "cve-scan (nightly)", body: "Search for new CVEs.", source, requester: "schedule", pipeline: "service", dedupe: false });
+      first = a.id;
+      const b = await kiln.workflow.create({ factory: "webapp", title: "cve-scan (nightly)", body: "Search for new CVEs.", source, requester: "schedule", pipeline: "service", dedupe: false });
+      await kiln.workflow.advance(b.id);
+      return { b: kiln.workflow.get(b.id)!, prompt: kiln.runs.list({ workItemId: b.id }).find((r) => r.agent === "triage")!.startState.prompt };
+    };
+    const scheduled = await run({ provider: "schedule", automation: "cve-scan" });
+    expect(scheduled.prompt).not.toContain(first);
+    expect(scheduled.b.duplicateOf).toBeUndefined();
+    expect(scheduled.b.state).not.toBe("cancelled");
+    expect(scheduled.b.triage?.duplicateOf).toBeUndefined();
+    const manual = await run({ provider: "api" });
+    expect(manual.b).toMatchObject({ state: "cancelled", duplicateOf: first });
+  });
 });
 
 describe("spec stage failures", () => {

@@ -49,6 +49,7 @@ export class GitHubAppService {
       name: opts.name ?? (opts.org ? `Kiln for ${opts.org}` : `Kiln ${new URL(publicUrl).hostname.split(".")[0]}`),
       publicUrl,
       webUrl: this.k.options.webUrl ?? publicUrl,
+      githubUrl: this.web(),
     });
     return { action: githubManifestAction(state, opts.org, this.web()), manifest, state };
   }
@@ -69,7 +70,7 @@ export class GitHubAppService {
     } satisfies Stored);
     this.k.audit(s.by, "github_app.created", creds.slug, { appId: creds.appId, owner: creds.owner });
     this.k.options.onGitHubApp?.(creds);
-    const installUrl = githubAppInstallUrl(creds.slug, this.newState("install", s.by, creds.slug), this.web());
+    const installUrl = githubAppInstallUrl(creds.owner, creds.slug, this.newState("install", s.by, creds.slug), this.web());
     return { installUrl, app: this.list().find((a) => a.slug === creds.slug)! };
   }
 
@@ -97,7 +98,7 @@ export class GitHubAppService {
 
   /** Every app, oldest first, without secrets. */
   list(): GitHubAppInfo[] {
-    return this.stored().map((s) => ({ appId: s.appId, slug: s.slug, owner: s.owner, installationId: s.installationId, createdBy: s.createdBy, createdAt: s.createdAt, installUrl: `${this.web()}/apps/${s.slug}/installations/new` }));
+    return this.stored().map((s) => ({ appId: s.appId, slug: s.slug, owner: s.owner, installationId: s.installationId, createdBy: s.createdBy, createdAt: s.createdAt, installUrl: githubAppInstallUrl(s.owner, s.slug, "", this.web()) }));
   }
 
   /** The first app (the one most installs have). */

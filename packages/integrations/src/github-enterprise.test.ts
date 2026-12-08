@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { connectionProviders } from "./connections";
 import { GitHubForge, githubHosts } from "./forge";
-import { githubAppInstallUrl, githubExchangeCode, githubManifestAction } from "./github";
+import { githubAppInstallUrl, githubAppManifest, githubExchangeCode, githubManifestAction } from "./github";
 import { GitHubGateMerger } from "./merge-gate";
 
 const GHE = "https://ghe.example.com";
@@ -83,15 +83,27 @@ describe("GitHubForge on GitHub Enterprise Server", () => {
 
 describe("GitHub links and clients on Enterprise Server", () => {
   it("install and manifest links use the configured host", () => {
-    expect(githubAppInstallUrl("kiln", "s", GHE)).toBe(`${GHE}/apps/kiln/installations/new?state=s`);
-    expect(githubAppInstallUrl("kiln", "s")).toBe("https://github.com/apps/kiln/installations/new?state=s");
+    // GitHub Enterprise scopes an app's pages by owner (/apps/<owner>/<slug>); github.com uses a bare slug.
+    expect(githubAppInstallUrl("acme", "kiln", "s", GHE)).toBe(`${GHE}/apps/acme/kiln/installations/new?state=s`);
+    expect(githubAppInstallUrl("acme", "kiln", "s")).toBe("https://github.com/apps/kiln/installations/new?state=s");
+    // No owner: fall back to the bare slug. Empty state: no query.
+    expect(githubAppInstallUrl(undefined, "kiln", "s", GHE)).toBe(`${GHE}/apps/kiln/installations/new?state=s`);
+    expect(githubAppInstallUrl("acme", "kiln", "", GHE)).toBe(`${GHE}/apps/acme/kiln/installations/new`);
     expect(githubManifestAction("s", "acme", GHE)).toBe(`${GHE}/organizations/acme/settings/apps/new?state=s`);
   });
 
+  it("the app manifest is public on Enterprise hosts (which refuse a private one), private on github.com", () => {
+    const base = { name: "Kiln", publicUrl: "https://kiln.test", webUrl: "https://kiln.test" };
+    expect(githubAppManifest({ ...base, githubUrl: GHE }).public).toBe(true);
+    expect(githubAppManifest({ ...base, githubUrl: "https://acme.ghe.com" }).public).toBe(true);
+    expect(githubAppManifest({ ...base, githubUrl: "https://github.com/" }).public).toBe(false);
+    expect(githubAppManifest(base).public).toBe(false);
+  });
+
   it("the GitHub connection installs on the configured host", () => {
-    const github = connectionProviders({ github: { appSlug: "kiln", webUrl: GHE, apiUrl: `${GHE}/api/v3` } }).github;
+    const github = connectionProviders({ github: { appSlug: "kiln", appOwner: "acme", webUrl: GHE, apiUrl: `${GHE}/api/v3` } }).github;
     const started = github.start({ state: "s", redirectUri: "https://kiln.test/cb", webhookUrl: "https://kiln.test/webhooks/x" } as never);
-    expect(started.url).toBe(`${GHE}/apps/kiln/installations/new?state=s`);
+    expect(started.url).toBe(`${GHE}/apps/acme/kiln/installations/new?state=s`);
   });
 
   it("linking a person's account exchanges the code on the configured host", async () => {

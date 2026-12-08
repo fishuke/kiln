@@ -108,7 +108,7 @@ export function kilnFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfig 
     },
     getPrototypeOf: () => Object.getPrototypeOf(forgeImpl),
   });
-  const githubConfig = { appSlug: env.GITHUB_APP_SLUG, appId: env.GITHUB_APP_ID, privateKey, clientId: env.GITHUB_CLIENT_ID, clientSecret: env.GITHUB_CLIENT_SECRET, webUrl: gh.web, apiUrl: gh.api };
+  const githubConfig = { appSlug: env.GITHUB_APP_SLUG, appOwner: env.GITHUB_APP_OWNER, appId: env.GITHUB_APP_ID, privateKey, clientId: env.GITHUB_CLIENT_ID, clientSecret: env.GITHUB_CLIENT_SECRET, webUrl: gh.web, apiUrl: gh.api };
   const tracker = env.LINEAR_API_KEY && env.LINEAR_TEAM_ID
     ? new LinearTracker({ apiKey: env.LINEAR_API_KEY, teamId: env.LINEAR_TEAM_ID })
     : env.JIRA_BASE_URL && env.JIRA_API_TOKEN
@@ -213,7 +213,7 @@ export function kilnFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfig 
     if (!auths.has(app.slug)) auths.set(app.slug, { slug: app.slug, auth: new HttpGitHubAppAuth({ appId: app.appId, privateKey: app.privateKey, baseUrl: gh.api }) });
     appAuths = [...auths.values()];
     forgeImpl = appForge(() => appAuths.map((a) => a.auth), ghHosts);
-    if (!githubConfig.appId) Object.assign(githubConfig, { appSlug: app.slug, appId: app.appId, privateKey: app.privateKey });
+    if (!githubConfig.appId) Object.assign(githubConfig, { appSlug: app.slug, appOwner: app.owner, appId: app.appId, privateKey: app.privateKey });
   }
   /** A removed app: the forge stops using it, and the connection moves to the next app (or none). */
   function dropGitHubApp(slug: string) {
@@ -222,7 +222,7 @@ export function kilnFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfig 
     appAuths = appAuths.filter((a) => a.slug !== slug);
     if (githubConfig.appSlug !== slug) return;
     const next = kiln.githubApp.credentials();
-    Object.assign(githubConfig, next ? { appSlug: next.slug, appId: next.appId, privateKey: next.privateKey } : { appSlug: undefined, appId: undefined, privateKey: undefined });
+    Object.assign(githubConfig, next ? { appSlug: next.slug, appOwner: next.owner, appId: next.appId, privateKey: next.privateKey } : { appSlug: undefined, appOwner: undefined, appId: undefined, privateKey: undefined });
   }
   const ownApp = kiln.githubApp.credentials();
   if (ownApp) useGitHubApp(ownApp);

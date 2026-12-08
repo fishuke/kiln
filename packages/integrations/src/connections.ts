@@ -67,7 +67,7 @@ export class FakeConnectionProvider implements ConnectionProvider {
 /** OAuth app / app credentials for each provider, from the environment or the secrets store. */
 export type ConnectionConfig = {
   /** `webUrl`/`apiUrl`: a GitHub Enterprise Server host (default github.com / api.github.com). */
-  github?: { appSlug?: string; appId?: string; privateKey?: string; clientId?: string; clientSecret?: string; webUrl?: string; apiUrl?: string };
+  github?: { appSlug?: string; appOwner?: string; appId?: string; privateKey?: string; clientId?: string; clientSecret?: string; webUrl?: string; apiUrl?: string };
   slack?: { clientId?: string; clientSecret?: string };
   linear?: { clientId?: string; clientSecret?: string };
   jira?: { clientId?: string; clientSecret?: string };
@@ -90,11 +90,11 @@ export function connectionProviders(config: ConnectionConfig = {}): Record<Conne
     label: "GitHub",
     mode: "install",
     start: ({ state, webhookUrl }) => ({
-      url: config.github?.appSlug ? githubAppInstallUrl(config.github.appSlug, state, gh().web) : undefined,
+      url: config.github?.appSlug ? githubAppInstallUrl(config.github.appOwner, config.github.appSlug, state, gh().web) : undefined,
       steps: [
         "Create a GitHub App (Settings → Developer settings → GitHub Apps) with Contents, Issues, Pull requests, Checks: read & write, Metadata: read.",
         `Set its webhook URL to ${webhookUrl.replace(/\/[^/]+$/, "/github")} and subscribe to Issues, Issue comment, Pull request, Pull request review, Pull request review comment, Check suite, Check run, Status, Workflow run and Push.`,
-        "Set GITHUB_APP_ID, GITHUB_APP_PRIVATE_KEY, GITHUB_APP_SLUG and GITHUB_WEBHOOK_SECRET, then install the app on your organization.",
+        "Set GITHUB_APP_ID, GITHUB_APP_PRIVATE_KEY, GITHUB_APP_SLUG (plus GITHUB_APP_OWNER on GitHub Enterprise) and GITHUB_WEBHOOK_SECRET, then install the app on your organization.",
       ],
       fields: config.github?.appSlug ? undefined : [{ name: "installation_id", label: "Installation id" }],
     }),

@@ -17,7 +17,7 @@ curl -X POST "$KILN_URL/api/v1/factories/webapp/runs" -H "authorization: Bearer 
 
 The reply has `taskId`, the first `runId` when one started, `runUrl`, `state` and `foremanAgent`. `ticket_ref` is `<source>:<id>` (`linear:`, `jira:`, `github:owner/repo#12`, or anything else, kept as is). `branch` makes the task work on that branch.
 
-**One task per incident**: a report that matches an open task joins it instead of starting new work. The match is by identity first: `correlation_key` (an incident id or alert fingerprint), alert payload fields such as `fingerprint`, `dedup_key` or `incident_id`, the tracker issue, the source URL or the pull request. Reports from a different source (an alert and a Slack message) also match by content when they share enough salient words such as service names, hosts and error codes. The reply then carries `deduplicated: { into, reason, score }` (`POST /api/v1/work-items` answers 200 instead of 201), the report and its files are added to the task, and every place it was reported hears the updates. Pass `"dedupe": false` to always start a new task. The triage agent can also fold a task into an open one it recognises as the same work. Tune it per factory:
+**One task per incident**: a report that matches an open task joins it instead of starting new work. The match is by identity first: `correlation_key` (an incident id or alert fingerprint), alert payload fields such as `fingerprint`, `dedup_key` or `incident_id`, the tracker issue, the source URL or the pull request. Reports from a different source (an alert and a Slack message) also match by content when they share enough salient words such as service names, hosts and error codes. The reply then carries `deduplicated: { into, reason, score }` (`POST /api/v1/work-items` answers 200 instead of 201), the report and its files are added to the task, and every place it was reported hears the updates. Pass `"dedupe": false` to always start a new task. The triage agent can also fold a task into an open one it recognises as the same work: it sees each open task's title and the start of its description, and is told to read a task before it calls the request a duplicate. A new run of a scheduled automation is never folded into an earlier run of the same schedule, since scheduled tasks repeat on purpose. Tune it per factory:
 
 ```yaml
 deduplication: { enabled: true, windowHours: 24, threshold: 0.5 }
@@ -70,6 +70,7 @@ Errors carry a `code` from the catalog (`GET /api/v1/errors`): for example `budg
 A running agent gets `KILN_RUN_TOKEN` and the Kiln MCP server. With it, it may:
 
 - read its own task and the runs of its task or run tree, message its task, and upload files;
+- read the other tasks of its own factory (`get_task`, `search_task`, `GET /tasks/lookup`), so triage can compare a request with an open task before it calls it a duplicate. It cannot change them, see their runs, or pick them up with `start_working`;
 - start subagents: `POST /runs/{id}/spawn` (MCP `spawn_agent`) or several at once with `run-agents` (`run_agents`). The child's `spawnableBy` decides who may start it; nesting stops at five levels. Three options shape a subagent:
   - `name`: lowercase letters, digits and dashes, unique among the runs of the tree. The agent can then use the name instead of the run id in `followups`, `interrupt` and the other run calls. A continuation keeps the name, so it always means the latest run of that line of work.
   - `fork: true`: the child's prompt starts with the parent's conversation so far (its request, its messages and people's steering), then the brief. Without it the child gets only the brief.
@@ -78,7 +79,7 @@ A running agent gets `KILN_RUN_TOKEN` and the Kiln MCP server. With it, it may:
 - propose a definition change (`propose_definition_change`) that people review in the inbox;
 - call `complete_task`, which closes the task only after its pull request merged.
 
-A run token cannot decide gates, write definitions, see other tasks or factories, merge or approve.
+A run token cannot decide gates, write definitions, change other tasks, see other factories, merge or approve.
 
 ## Related pages
 

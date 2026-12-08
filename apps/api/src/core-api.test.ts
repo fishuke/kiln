@@ -116,6 +116,40 @@ describe("tasks and runs API", () => {
   });
 });
 
+describe("run tokens and other tasks", () => {
+  it("read other tasks of their own factory but change only their own", async () => {
+    let api!: (tok: string) => KilnClient;
+    let otherId = "";
+    const seen: Record<string, unknown> = {};
+    const status = (p: Promise<unknown>) => p.then(() => 200, (e: { status: number }) => e.status);
+    const harness = new FakeHarness(async (ctx) => {
+      const tok = ctx.opts.env?.KILN_RUN_TOKEN;
+      if (ctx.opts.env?.KILN_AGENT_TYPE === "IMPLEMENT" && tok && !("lookup" in seen)) {
+        const c = api(tok);
+        seen.lookup = (await c.findTask(otherId)).task;
+        seen.task = await c.task("webapp", otherId);
+        seen.list = (await c.allTasks({ factory: "webapp" })).tasks.map((t) => t.id);
+        seen.startWorking = await status(c.findTask(otherId, true));
+        seen.foreignFactory = await status(c.task("payments", otherId));
+        seen.complete = await status(c.request("POST", `/api/v1/factories/webapp/tasks/${otherId}/complete`, {}));
+        seen.workItem = await status(c.request("GET", `/api/v1/work-items/${otherId}`));
+        return { summary: "looked" };
+      }
+      return fakeAgentScript(ctx);
+    });
+    const s = setup({ harness: () => harness });
+    api = s.client;
+    const other = await s.kiln.workflow.create({ factory: "webapp", title: "Check vulnerabilities.", body: "Run the audit.", source: { provider: "api" }, requester: "a@acme.test", dedupe: false });
+    otherId = other.id;
+    const sha = s.kiln.defs.require("webapp").appliedSha!;
+    await s.kiln.runs.execute({ factory: "webapp", sha, agent: "implement", prompt: "build", push: false });
+    expect(seen.lookup).toMatchObject({ id: otherId, title: "Check vulnerabilities.", description: "Run the audit." });
+    expect(seen.task).toMatchObject({ id: otherId });
+    expect(seen.list).toContain(otherId);
+    expect(seen).toMatchObject({ startWorking: 403, foreignFactory: 403, complete: 403, workItem: 403 });
+  });
+});
+
 describe("inbox, scorers, metrics and definitions API", () => {
   it("marks inbox items read by bare gate id and exposes gate flags", async () => {
     const { kiln, token, client } = setup();

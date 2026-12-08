@@ -190,10 +190,13 @@ export function register({ app, kiln, need, who, visible }: RouteContext) {
     const reference = c.req.query("reference");
     if (!reference) throw new HttpError(400, "reference is required");
     const wi = kiln.tasks.find(reference);
-    if (!wi || wi.deletedAt) throw new HttpError(404, `no task for ${reference}`);
+    const run = c.get("run");
+    // A run token sees only its own factory's tasks; another factory's task is not found, not forbidden.
+    if (!wi || wi.deletedAt || (run && wi.factory !== run.factory)) throw new HttpError(404, `no task for ${reference}`);
     need(c, "read", wi.factory);
     const task = kiln.tasks.get(wi.id);
     if (c.req.query("start_working") !== "true" && c.req.query("start_working") !== "1") return c.json({ task });
+    if (run) throw new HttpError(403, "run tokens cannot pick a task up in a local worktree");
     need(c, "send", wi.factory);
     const repo = kiln.defs.resolved(wi.definitionSha).factory.repositories[0]!;
     const branch = wi.branch ?? `kiln/${wi.id.replace(/^wi_/, "")}`;

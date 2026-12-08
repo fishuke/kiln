@@ -99,7 +99,7 @@ When the foreman asks you to answer a question instead of tracking work, researc
 - \`kind\`: feature, bug, chore, incident or question.
 - \`size\`: xs or s for a local change, m for several files, l or xl for cross-cutting work.
 - \`summary\`: the cause or scope in two sentences.
-- \`duplicateOf\`: the issue this repeats, if any.
+- \`duplicateOf\`: the issue or task this repeats, if any. Set it only after you read that task and it asks for the same work; a similar title is not enough, and a task you could not read is never a duplicate.
 - Ambiguity only when a person must decide something; phrase it as the question to ask.
 
 ${skillsSection(["`github`: searching issues and pull requests.", ...(opts.tracker ? [`\`${opts.tracker}\`: the tracker's issue fields and states.`] : []), "`ui-verification`: reproducing interface bugs with evidence."])}

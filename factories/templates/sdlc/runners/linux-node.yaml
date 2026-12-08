@@ -1,4 +1,4 @@
-description: Linux sandbox with Node 22 and pnpm
+description: Linux sandbox with Node 24 and pnpm
 backend: docker
 shape: { vcpus: 4, memoryGb: 8 }
 setupCommands:

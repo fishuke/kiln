@@ -1,4 +1,4 @@
-# Sandbox base image: Node 22, pnpm, git, gh, Playwright browsers, the three harness CLIs and the
+# Sandbox base image: Node 24, pnpm, git, gh, Playwright browsers, the three harness CLIs and the
 # browser MCP server for computer use (with the Chromium build it expects), and the SigNoz MCP server.
 # Pin CLI versions here so adapter contract tests and real runs agree.
 FROM mcr.microsoft.com/playwright:v1.56.0-noble AS runner
@@ -10,12 +10,14 @@ ARG PLAYWRIGHT_MCP_VERSION=0.0.83
 ARG SIGNOZ_MCP_VERSION=0.15.0
 ARG SIGNOZ_MCP_SHA256_AMD64=9b0ac2e11a84f71b35590bf128ebad607286649a7e23e0bd6bcb9c6f9a3457ce
 ARG SIGNOZ_MCP_SHA256_ARM64=fd31faf102993f471e02c43e52bc69a956490c5beadfc5bb0b87710edbb1e5e4
-# The base image's Node 22.20 is older than corepack 0.36 supports (^22.22.2) and its fetch cannot use
-# HTTPS_PROXY (NODE_USE_ENV_PROXY), so corepack could not download pnpm through the egress proxy.
-ARG NODE_VERSION=22.23.3
-ARG NODE_SHA256_AMD64=1084aa36196bba4c3a5e69a1ee388a6e4ff729dad09445fbcd434b28fe3c24af
-ARG NODE_SHA256_ARM64=5ced2d48d1d7198739b7f86804de0171aefb6823b684b12341d3321afc3cb0b2
-# Node 22 bundles corepack 0.34, which cannot run pnpm 11+ (native binaries, no bin/pnpm.cjs).
+# Node 24 LTS: repositories that require Node >=24 install and test as they do in their own CI, and
+# Node 22 projects run on it too. The base image's Node 22.20 is older than corepack 0.36 supports
+# (^22.22.2 || ^24.15.0) and its fetch cannot use HTTPS_PROXY (NODE_USE_ENV_PROXY), so corepack could
+# not download pnpm through the egress proxy.
+ARG NODE_VERSION=24.23.0
+ARG NODE_SHA256_AMD64=87245483164e626bcc267117435d5642609c53df37a26cc51d9545cc9956b49a
+ARG NODE_SHA256_ARM64=bf65da170e4379961830989f2ae8e56cc537797ff836568da955ea66a267a7fd
+# The bundled corepack cannot run pnpm 11+ (native binaries, no bin/pnpm.cjs).
 ARG COREPACK_VERSION=0.36.0
 # Node, checksum-verified, in /usr/local (ahead of the base image's /usr/bin/node on PATH).
 RUN arch="$(dpkg --print-architecture)" && narch="$([ "$arch" = arm64 ] && echo arm64 || echo x64)" \

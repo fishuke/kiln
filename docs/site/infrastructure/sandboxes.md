@@ -11,7 +11,7 @@ Every agent run gets a fresh sandbox built from its runner file, and Kiln destro
 
 ```yaml
 # runners/linux-node.yaml
-description: Node 22 with pnpm
+description: Node 24 with pnpm
 backend: docker
 shape: { vcpus: 4, memoryGb: 8 }
 setupCommands:
@@ -24,7 +24,7 @@ egress:
 
 | Key                                           | Default             | Notes                                                                                                                                                                                                                                                   |
 | --------------------------------------------- | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `image`                                       | Kiln's runner image | The container image. Docker pulls it if it is not cached. Without one, runs use the server's runner image (`KILN_RUNNER_IMAGE`), which has the agent CLIs. An image you name must have the harness CLI (`claude`, `codex` or `opencode`) on its `PATH`. |
+| `image`                                       | Kiln's runner image | The container image. Docker pulls it if it is not cached. Without one, runs use the server's runner image (`KILN_RUNNER_IMAGE`), which has Node 24 LTS and the agent CLIs. An image you name must have the harness CLI (`claude`, `codex` or `opencode`) on its `PATH`. |
 | `backend`                                     | `docker`            | `docker` or `kubernetes`. The server must have that backend.                                                                                                                                                                                      |
 | `shape`                                       | none                | `vcpus` and `memoryGb`. Sets CPU and memory limits.                                                                                                                                                                                                     |
 | `setupCommands`                               | `[]`                | Run in order after the repositories are cloned, inside each repository (so `pnpm install` finds its `package.json` and the `packageManager` pin). A failing command fails the run. Kiln's runner image has a corepack that runs pnpm 11 and later.      |

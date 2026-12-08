@@ -1,7 +1,7 @@
 import { createSign } from "node:crypto";
 import { mentionsIn, uniq, type IncomingEvent } from "./events";
 import { githubHosts } from "./forge";
-import { jsonRequest } from "./http";
+import { jsonRequest, ProviderHttpError } from "./http";
 
 /** The handle people mention on GitHub, and the prefix of the routing label (`factory:<alias>`). */
 export const GITHUB_BOT_HANDLE = "kiln-factory";
@@ -206,6 +206,8 @@ export class HttpGitHubAppAuth implements GitHubAppAuth {
   private readonly cache = new Map<string, { token: string; expiresAt: number }>();
   /** Installation per account or organization; misses are retried after five minutes. */
   private readonly owners = new Map<string, { id?: string; at: number }>();
+  /** Installations that refused the Dependabot alerts permission on a read token. */
+  private readonly withoutAlerts = new Set<string>();
 
   constructor(private readonly options: { appId: string; privateKey: string; installationId?: string; baseUrl?: string; fetch?: Fetch; now?: () => number }) {}
 
@@ -224,7 +226,7 @@ export class HttpGitHubAppAuth implements GitHubAppAuth {
       },
       body: body ? JSON.stringify(body) : undefined,
     });
-    if (!res.ok) throw new Error(`GitHub App ${method} ${path} returned ${res.status}: ${await res.text()}`);
+    if (!res.ok) throw new ProviderHttpError("GitHub", res.status, `GitHub App ${method} ${path} returned ${res.status}: ${await res.text()}`);
     return (await res.json()) as T;
   }
 
@@ -281,17 +283,28 @@ export class HttpGitHubAppAuth implements GitHubAppAuth {
     return this.installationToken(await this.installationForOwner(owner), { repositories: [repo], permissions: { contents: "write", metadata: "read" } });
   }
 
-  /** Read-only, for an agent's CLI tools (gh): never a write permission. */
+  /**
+   * Read-only, for an agent's CLI tools (gh): never a write permission. Asks to read Dependabot alerts too, so a CVE
+   * factory's agents can list them; an installation that has not accepted that permission answers 422, and from then
+   * on gets the token without it.
+   */
   async readToken(owner: string, repos: string[]) {
-    return this.installationToken(await this.installationForOwner(owner), {
-      repositories: repos,
-      permissions: { contents: "read", issues: "read", pull_requests: "read", checks: "read", actions: "read", metadata: "read" },
-    });
+    const installationId = await this.installationForOwner(owner);
+    const base = { contents: "read", issues: "read", pull_requests: "read", checks: "read", actions: "read", metadata: "read" };
+    if (installationId && !this.withoutAlerts.has(installationId)) {
+      try {
+        return await this.installationToken(installationId, { repositories: repos, permissions: { ...base, vulnerability_alerts: "read" } });
+      } catch (e) {
+        if (!(e instanceof ProviderHttpError) || e.status !== 422) throw e;
+        this.withoutAlerts.add(installationId);
+      }
+    }
+    return this.installationToken(installationId, { repositories: repos, permissions: base });
   }
 
   async installationToken(installationId = this.options.installationId, scope?: { repositories: string[]; permissions: Record<string, string> }) {
     if (!installationId) throw new Error("no GitHub App installation id: set GITHUB_APP_INSTALLATION_ID or connect GitHub");
-    const key = scope ? `${installationId}:${scope.repositories.join(",")}:${Object.values(scope.permissions).join(",")}` : installationId;
+    const key = scope ? `${installationId}:${scope.repositories.join(",")}:${Object.entries(scope.permissions).map(([k, v]) => `${k}=${v}`).join(",")}` : installationId;
     const hit = this.cache.get(key);
     if (hit && hit.expiresAt - this.now() > 5 * 60_000) return hit.token;
     const r = await this.app<{ token: string; expires_at: string }>("POST", `/app/installations/${installationId}/access_tokens`, scope);
@@ -471,8 +484,8 @@ export function githubAppManifest(input: { name: string; publicUrl: string; webU
     callback_urls: [`${api}/api/v1/auth/github/callback`],
     setup_on_update: true,
     public: false,
-    default_permissions: { contents: "write", issues: "write", pull_requests: "write", checks: "write", statuses: "read", actions: "read", metadata: "read", members: "read" },
-    default_events: ["issues", "issue_comment", "pull_request", "pull_request_review", "pull_request_review_comment", "check_suite", "check_run", "status", "workflow_run", "push"],
+    default_permissions: { contents: "write", issues: "write", pull_requests: "write", checks: "write", statuses: "read", actions: "read", metadata: "read", members: "read", vulnerability_alerts: "read" },
+    default_events: ["issues", "issue_comment", "pull_request", "pull_request_review", "pull_request_review_comment", "check_suite", "check_run", "status", "workflow_run", "push", "dependabot_alert"],
   };
 }
 

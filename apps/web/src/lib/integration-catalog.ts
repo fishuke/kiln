@@ -174,6 +174,7 @@ export function integrationState(
   if (spec.id === "github" && legacy.forge === "github") return "env";
   if (spec.id === "slack" && legacy.chat === "slack") return "env";
   if (spec.id === "vercel" && legacy.preview === "vercel") return "env";
+  if (spec.id === "jira" && legacy.tracker === "jira") return "env";
   return "off";
 }
 

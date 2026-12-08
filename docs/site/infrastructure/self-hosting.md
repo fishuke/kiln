@@ -254,7 +254,7 @@ Every deploy rebuilds the runner images (`kiln-runner-node`, `kiln-runner-studio
 - The page is a dry run first: Docker's disk usage and the list of what would go. **Clean up now** removes it; after a first run, **Clean up every hour** keeps it that way.
 - It removes only Kiln's own things: stopped sandbox containers and stopped containers of Kiln's Compose project older than a day, images of that project a newer build replaced (the newest 2 per image stay, never one a container uses), and build cache older than 7 days down to 10 GB. The project is read from the API's own container labels; set `KILN_COMPOSE_PROJECT` to override.
 - It never removes a volume. `kiln-data` volumes no container uses are listed so you can decide.
-- Before a Docker sandbox starts, Kiln checks free space on its data volume. Below `KILN_DISK_MIN_FREE_GB` (default 20) or `KILN_DISK_MIN_FREE_PCT` (default 15) it cleans up once, then refuses the sandbox with a clear error if space is still low. `0` turns a limit off.
+- Before a Docker sandbox starts, Kiln checks free space on its data volume. Below `KILN_DISK_MIN_FREE_GB` (default 10) or `KILN_DISK_MIN_FREE_PCT` (default 0, off) it cleans up once, then refuses the sandbox with a clear error that names the limit, if space is still low. `0` turns a limit off. The percentage grows with the disk (15% of 300 GB is 45 GB), so leave it off unless you want a share kept free.
 - Sandboxes and the Compose services keep at most 30 MB of logs each.
 
 On Coolify, also turn on the server's own Docker clean-up (Servers → your server → Docker Cleanup) for images other resources leave behind.

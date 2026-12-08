@@ -167,9 +167,11 @@ export class DiskSpaceLow extends Error {
   constructor(
     readonly freeBytes: number,
     readonly minFreeBytes: number,
+    /** The setting that set the minimum, e.g. "KILN_DISK_MIN_FREE_GB (10)", so an admin knows what to lower. */
+    readonly decidedBy?: string,
   ) {
     super(
-      `Not enough disk space to start a sandbox: ${Math.round(freeBytes / 1e9)} GB free, Kiln needs ${Math.round(minFreeBytes / 1e9)} GB. Free space on the Docker host (Server page → Clean up).`,
+      `Not enough disk space to start a sandbox: ${Math.round(freeBytes / 1e9)} GB free, Kiln needs ${Math.round(minFreeBytes / 1e9)} GB. Free space on the Docker host (Server page → Clean up)${decidedBy ? `, or lower ${decidedBy}` : ""}.`,
     );
     this.name = "DiskSpaceLow";
   }

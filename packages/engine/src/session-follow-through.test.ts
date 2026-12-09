@@ -126,3 +126,32 @@ describe("session follow-through: merge conflicts and stale branches", () => {
     expect(await kiln.followThrough.check(kiln.workflow.get(wi.id)!)).toEqual([{ pr: "acme/web#1", outcome: "attempts_exhausted" }]);
   });
 });
+
+describe("session follow-through: after the merge", () => {
+  it("starts a session to fix the base branch when the merge commit's checks fail", async () => {
+    const { kiln, forge, wi } = await session();
+    const merged = await forge.merge(repo, wi.pr!.number, "alice");
+    const done = (await kiln.workflow.onPullRequestMerged("acme/web", wi.pr!.number, "alice"))!;
+    expect(done.state).toBe("complete");
+    forge.setChecks(repo, merged.mergeSha!, { status: "pending", runs: [{ name: "deploy", conclusion: "in_progress" }] });
+    expect(await kiln.followThrough.check(done)).toEqual([]);
+    forge.setChecks(repo, merged.mergeSha!, failing);
+    expect(await kiln.followThrough.check(done)).toEqual([{ pr: "acme/web#1", outcome: "post_merge_failed" }]);
+    const fix = kiln.workflow.list().find((w) => w.id !== wi.id)!;
+    expect(fix.title).toBe("Fix main after acme/web#1");
+    expect(fix.body).toContain("continuous-integration/jenkins/pr-merge");
+    expect(fix.repos).toEqual([{ repo: "acme/web", role: "changed" }]);
+    expect(kiln.workflow.isSession(fix)).toBe(true);
+    expect(kiln.workflow.get(wi.id)!.conversation.at(-1)!.text).toContain("I started fixing it");
+    expect(await kiln.followThrough.check(done)).toEqual([]);
+  });
+
+  it("ends the watch when the merge commit's checks pass", async () => {
+    const { kiln, forge, wi } = await session();
+    await forge.merge(repo, wi.pr!.number, "alice");
+    const done = (await kiln.workflow.onPullRequestMerged("acme/web", wi.pr!.number, "alice"))!;
+    expect(await kiln.followThrough.check(done)).toEqual([{ pr: "acme/web#1", outcome: "post_merge_passed" }]);
+    expect(await kiln.followThrough.check(done)).toEqual([]);
+    expect(kiln.workflow.list()).toHaveLength(1);
+  });
+});

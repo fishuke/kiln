@@ -22,6 +22,8 @@ export type PullRequest = {
   mergedBy?: string;
   mergedAt?: string;
   headSha?: string;
+  /** The commit a merge made on the base branch. */
+  mergeSha?: string;
   /** The base branch's commit the forge compared against. */
   baseSha?: string;
   /** Whether the forge can merge it as is; `null` while the forge is still working it out. */
@@ -519,6 +521,7 @@ done
     git(work, ["push", "-q", "origin", pr.base], { KILN_PUSH_AS: "merge" });
     rmSync(work, { recursive: true, force: true });
     pr.state = "merged";
+    pr.mergeSha = this.branchSha(repo, pr.base);
     pr.mergedBy = by;
     pr.mergedAt = new Date().toISOString();
     for (const l of this.listeners) l({ type: "merged", pr });
@@ -651,6 +654,7 @@ export class GitHubForge implements Forge {
       mergedAt: p.merged_at ?? undefined,
       headSha: p.head.sha,
       ...(p.base?.sha ? { baseSha: p.base.sha } : {}),
+      ...(p.merged_at && p.merge_commit_sha ? { mergeSha: p.merge_commit_sha } : {}),
       ...(p.mergeable !== undefined ? { mergeable: p.mergeable } : {}),
       ...(p.mergeable_state ? { mergeableState: p.mergeable_state } : {}),
     };

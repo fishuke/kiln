@@ -170,6 +170,8 @@ export class Workflow {
     dedupe?: boolean;
     /** A session work item (ADR-021): `directAgent` works it in turns, in one kept sandbox. */
     session?: boolean;
+    /** owner/name of the factory repository to change, when the request already knows it. */
+    repo?: string;
   }): Promise<WorkItem & { deduplicated?: { into: string; reason: string; score: number } }> {
     // The same incident reported again (an alarm and a user report, or the same alert twice) joins the open task.
     if (input.dedupe !== false) {
@@ -211,6 +213,7 @@ export class Workflow {
       createdAt: now,
       updatedAt: now,
     };
+    if (input.repo && resolved.factory.repositories.some((r) => `${r.owner}/${r.name}`.toLowerCase() === input.repo!.toLowerCase())) setRepos(wi, [{ repo: input.repo, role: "changed" }]);
     // A simple factory: every request is one agent's session, whatever started it.
     const session = input.session || (resolved.factory.flow === "simple" && !input.pipeline);
     if (session) {

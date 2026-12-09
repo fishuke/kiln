@@ -1,3 +1,4 @@
+import { SESSION_SKILLS } from "./defaults/session-skills";
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -956,7 +957,7 @@ export class RunService {
     this.save(run);
     this.k.skills.recordUsage(input.factory, agent.skills);
 
-    const skills = this.skillsFor(resolved, input.agent, agent);
+    const skills = this.skillsFor(resolved, input.agent, agent, input.stage);
     this.k.bus.publish("run.started", { runId: run.id, workItemId: run.workItemId, agent: run.agent, harness: harnessType });
     this.record(run, "started", `${agent.name} (${harnessType}${model ? `, ${model}` : ""})`);
     const adapter = this.k.harnessFor(harnessType, agent.agentType);
@@ -1038,7 +1039,7 @@ export class RunService {
   /** A self-hosted worker runs it: build the job, queue it for the worker id and relay its events. */
   private async runRemote(p: Prepared): Promise<void> {
     const { run, input, resolved, agent, harnessType, model, repos, token, instructions, attachments, workerHost } = p;
-    const skills = this.skillsFor(resolved, input.agent, agent);
+    const skills = this.skillsFor(resolved, input.agent, agent, input.stage);
     const agentEnv = this.agentEnv(p);
     const runner = withBedrockEgress(p.runner, agentEnv.env);
     const files: WorkerJob["attachments"] = [];
@@ -1131,11 +1132,14 @@ export class RunService {
     this.k.credentialPool.release(login.credential);
   }
 
-  private skillsFor(resolved: RunDefinition, agentName: string, agent: ResolvedAgent) {
-    return agent.skills.map((name) => {
+  /** The agent's skills; a session's agent also gets the built-in workflow skills it does not define itself. */
+  private skillsFor(resolved: RunDefinition, agentName: string, agent: ResolvedAgent, stage?: string) {
+    const own = agent.skills.map((name) => {
       const s = resolved.skill(agentName, name);
       return { name, body: s?.body ?? "", description: s?.description };
     });
+    if (stage !== "session") return own;
+    return [...own, ...SESSION_SKILLS.filter((s) => !own.some((o) => o.name === s.name))];
   }
 
   /** Credentials, the agent's secrets and MCP servers for a run; their values are redacted from its output. */

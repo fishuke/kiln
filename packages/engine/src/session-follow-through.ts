@@ -13,6 +13,8 @@ import { C, type WorkItem } from "./types";
 export const FOLLOW_THROUGH_ATTEMPTS = 3;
 /** How often one session's pull requests are read. */
 export const FOLLOW_THROUGH_EVERY_MS = 60_000;
+/** How long after a merge the base branch's checks on the merge commit are watched (Atlas's post-merge monitor). */
+export const POST_MERGE_WATCH_MS = 45 * 60_000;
 /** A failure is reported while other checks still run only after this long, so a stuck check cannot hold it back. */
 export const CI_SETTLE_MS = 15 * 60_000;
 
@@ -30,7 +32,7 @@ type Journal = {
   seen: Record<string, string>;
 };
 
-export type FollowThroughOutcome = { pr: string; outcome: "ci_failed" | "conflict" | "behind" | "attempts_exhausted" | "waiting" };
+export type FollowThroughOutcome = { pr: string; outcome: "ci_failed" | "conflict" | "behind" | "attempts_exhausted" | "waiting" | "post_merge_passed" | "post_merge_failed" };
 
 export class SessionFollowThrough {
   private readonly last = new Map<string, number>();
@@ -41,20 +43,31 @@ export class SessionFollowThrough {
   async tick() {
     const now = this.k.clock.now().getTime();
     for (const wi of this.k.workflow.list()) {
-      if (!this.k.workflow.isSession(wi) || wi.state !== "handed_off" || !(wi.prs ?? []).length) continue;
+      if (!this.k.workflow.isSession(wi) || !(wi.prs ?? []).length || !(wi.state === "handed_off" || this.merging(wi, now))) continue;
       if (now - (this.last.get(wi.id) ?? 0) < FOLLOW_THROUGH_EVERY_MS) continue;
       this.last.set(wi.id, now);
       await this.check(wi).catch((err) => this.k.audit("kiln", "session.follow_through_failed", wi.id, { error: err instanceof Error ? err.message : String(err) }));
     }
   }
 
-  /** Read the session's open pull requests and wake the session for what needs its agent. */
+  /** Finished by a merge within the post-merge watch. */
+  private merging(wi: WorkItem, now: number) {
+    return wi.state === "complete" && wi.completion?.by === "merge" && Boolean(wi.completedAt) && now - Date.parse(wi.completedAt!) < POST_MERGE_WATCH_MS;
+  }
+
+  /** Read the session's pull requests and wake the session for what needs its agent. */
   async check(wi: WorkItem): Promise<FollowThroughOutcome[]> {
     const out: FollowThroughOutcome[] = [];
     const journal = this.k.store.get<Journal>(C.followThrough, wi.id) ?? { id: wi.id, sent: [], attempts: {}, gaveUp: [], seen: {} };
     const repos = this.k.defs.resolved(wi.definitionSha).factory.repositories;
     for (const ref of wi.prs ?? []) {
-      if (ref.mergedAt || ref.closedAt) continue;
+      if (ref.mergedAt) {
+        const repo = repos.find((r) => `${r.owner}/${r.name}`.toLowerCase() === ref.repo.toLowerCase());
+        const result = repo ? await this.postMerge(wi, journal, repo, ref.number) : undefined;
+        if (result) out.push({ pr: `${ref.repo}#${ref.number}`, outcome: result });
+        continue;
+      }
+      if (ref.closedAt) continue;
       const repo = repos.find((r) => `${r.owner}/${r.name}`.toLowerCase() === ref.repo.toLowerCase());
       if (!repo) continue;
       const forge = this.k.integrations.forgeFor(repo);
@@ -66,6 +79,46 @@ export class SessionFollowThrough {
     }
     this.k.store.put(C.followThrough, journal);
     return out;
+  }
+
+  /**
+   * After a merge, the checks on the merge commit: when they fail, a new session fixes the base branch, briefed with
+   * the merged task; the person hears about it on the merged task. Passing, or nothing to report, ends the watch.
+   */
+  private async postMerge(wi: WorkItem, journal: Journal, repo: { owner: string; name: string }, number: number): Promise<FollowThroughOutcome["outcome"] | undefined> {
+    const key = `post-merge:${repo.owner}/${repo.name}#${number}`;
+    if (journal.sent.includes(key) || this.k.clock.now().getTime() - Date.parse(wi.completedAt ?? "") >= POST_MERGE_WATCH_MS) return undefined;
+    const forge = this.k.integrations.forgeFor(repo);
+    const pr = await forge.getPullRequest(repo, number);
+    if (!pr?.mergeSha) return undefined;
+    const checks = await forge.checks(repo, pr.mergeSha);
+    const failed = checks.runs.filter((r) => FAILED.has(r.conclusion));
+    if (checks.runs.some((r) => RUNNING.has(r.conclusion))) return undefined;
+    journal.sent.push(key);
+    if (!failed.length) return "post_merge_passed";
+    const fix = await this.k.workflow.create({
+      factory: wi.factory,
+      title: `Fix ${pr.base} after ${pr.repo}#${pr.number}`,
+      body: [
+        `Checks failed on ${pr.base} after ${pr.url} was merged: ${names(failed)} on commit ${pr.mergeSha}.`,
+        "",
+        "Read the failed checks' logs, find the cause and fix it on a new branch. If the failure is outside the repository (an outage, an expired secret), report it instead.",
+        "",
+        `The merged change was "${wi.title}" (${this.k.link(`/runs/${wi.id}`)}):`,
+        "",
+        wi.body,
+      ].join("\n"),
+      source: { provider: "kiln", url: this.k.link(`/runs/${wi.id}`) },
+      requester: wi.requester,
+      session: true,
+      dedupe: false,
+      repo: pr.repo,
+      correlationKey: key,
+    });
+    void this.k.workflow.advance(fix.id);
+    this.k.audit("kiln", "session.post_merge_failed", wi.id, { pr: `${pr.repo}#${pr.number}`, sha: pr.mergeSha, checks: failed.map((r) => r.name), fix: fix.id });
+    await this.k.notify(wi, `Checks failed on ${pr.base} after ${pr.url} was merged (${names(failed)}). I started fixing it: ${this.k.link(`/runs/${fix.id}`)}`);
+    return "post_merge_failed";
   }
 
   /** Conflicts (`mergeable: false`), or a clean branch the forge won't merge until it has the base (`behind`). */

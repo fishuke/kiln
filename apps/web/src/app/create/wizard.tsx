@@ -20,6 +20,7 @@ import { Textarea } from "@/components/ui/textarea";
 import type { Connection } from "@/lib/api/factory-admin";
 import { modelLabel } from "@/lib/agent-catalog";
 import { toAlias, validateAlias } from "@/lib/alias";
+import { clearDraft, draftKey, loadDraft, saveDraft, type FactoryDraft } from "@/lib/factory-draft";
 import { availableTemplates, MODEL_PRESETS, type AutomationTemplate, type WizardInput } from "@/lib/factory-template";
 import { cn } from "@/lib/utils";
 import { createFactoryFromWizard, testConnections, type ConnectionCheck } from "./actions";
@@ -82,19 +83,25 @@ function OptionCard({ selected, onClick, children, dashed }: { selected?: boolea
   );
 }
 
-function ConnectButton({ provider, connected }: { provider: string; connected: boolean }) {
+function ConnectButton({ provider, connected, onLeave }: { provider: string; connected: boolean; onLeave?: () => void }) {
   return connected ? (
     <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300">
       <span className="size-1.5 rounded-full bg-emerald-500" /> Connected
     </span>
   ) : (
-    <Button variant="outline" onClick={(e) => e.stopPropagation()} render={<Link href={`/integrations?connect=${provider}&return=/create`} />} nativeButton={false}>
+    <Button
+      variant="outline"
+      onClick={(e) => {
+        e.stopPropagation();
+        onLeave?.();
+      }}
+      render={<Link href={`/integrations?connect=${provider}&return=/create`} />} nativeButton={false}>
       Connect
     </Button>
   );
 }
 
-export function CreateWizard({ connections, takenAliases, templates }: { connections: Connection[]; takenAliases: string[]; templates: AutomationTemplate[] }) {
+export function CreateWizard({ connections, takenAliases, templates, team }: { connections: Connection[]; takenAliases: string[]; templates: AutomationTemplate[]; team?: string }) {
   const router = useRouter();
   const [mode, setMode] = useState<"wizard" | "import">("wizard");
   const [step, setStep] = useState(0);
@@ -127,6 +134,43 @@ export function CreateWizard({ connections, takenAliases, templates }: { connect
   const [pending, start] = useTransition();
   const [uploading, startUpload] = useTransition();
   const fileRef = useRef<HTMLInputElement>(null);
+
+  // Keep what the person filled in while they leave to connect an integration (browser storage,
+  // per team). Restored after mount so server and client render the same.
+  const key = draftKey(team);
+  const [restored, setRestored] = useState(false);
+  const draft = (): FactoryDraft => ({ step, forge, repos, setup, name, alias, aliasTouched, description, avatarKey, flow, agents: chosenAgents, chat, tracker, selfImprovement, preset, models, automations, enableLearning, firstTask });
+  useEffect(() => {
+    const d = loadDraft(localStorage, key, Date.now());
+    if (d) {
+      setStep(Math.min(d.step, STEPS.length - 2));
+      setForge(d.forge);
+      setRepos(d.repos);
+      setSetup(d.setup);
+      setName(d.name);
+      setAlias(d.alias);
+      setAliasTouched(d.aliasTouched);
+      setDescription(d.description);
+      setAvatarKey(d.avatarKey);
+      setFlow(d.flow);
+      setAgents(d.agents);
+      setChat(d.chat);
+      setTracker(d.tracker);
+      setSelfImprovement(d.selfImprovement);
+      setPreset(d.preset);
+      setModels(d.models);
+      setAutomations(d.automations);
+      setEnableLearning(d.enableLearning);
+      setFirstTask(d.firstTask);
+    }
+    setRestored(true);
+  }, [key]);
+  useEffect(() => {
+    if (restored) saveDraft(localStorage, key, draft(), Date.now());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [restored, key, step, forge, repos, setup, name, alias, aliasTouched, description, avatarKey, flow, chosenAgents, chat, tracker, selfImprovement, preset, models, automations, enableLearning, firstTask]);
+  /** Save now, before a link takes the person to another page. */
+  const keepDraft = (patch: Partial<FactoryDraft> = {}) => saveDraft(localStorage, key, { ...draft(), ...patch }, Date.now());
 
   const effectiveAlias = aliasTouched ? alias : toAlias(name);
   const aliasError = name || aliasTouched ? validateAlias(effectiveAlias, takenAliases) : null;
@@ -190,6 +234,7 @@ export function CreateWizard({ connections, takenAliases, templates }: { connect
         toast.error(r.error, { description: r.errors?.slice(1, 4).join("\n") });
         return;
       }
+      clearDraft(localStorage, key);
       toast.success(`${name} is ready`);
       router.push(r.workItem ? `/runs/${r.workItem}` : `/f/${r.factory}/dashboard`);
       router.refresh();
@@ -210,7 +255,7 @@ export function CreateWizard({ connections, takenAliases, templates }: { connect
     <div className="fixed inset-0 z-40 flex overflow-hidden bg-background">
       <div className="flex min-w-0 flex-1 flex-col overflow-y-auto lg:w-1/2 lg:flex-none">
         <div className="flex items-center px-6 py-5">
-          <Link href="/runs/new" className="flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground">
+          <Link href="/runs/new" onClick={() => clearDraft(localStorage, key)} className="flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground">
             <X className="size-4" /> Exit
           </Link>
         </div>
@@ -246,7 +291,7 @@ export function CreateWizard({ connections, takenAliases, templates }: { connect
                   <OptionCard key={f.id} dashed={forge !== f.id} selected={forge === f.id} onClick={() => setForge(f.id)}>
                     <f.icon className="size-9" />
                     <span className="flex-1 text-lg font-medium">{f.label}</span>
-                    <ConnectButton provider={f.id} connected={!!conn(f.id)} />
+                    <ConnectButton provider={f.id} connected={!!conn(f.id)} onLeave={() => keepDraft({ forge: f.id })} />
                   </OptionCard>
                 ))}
               </div>
@@ -422,7 +467,7 @@ export function CreateWizard({ connections, takenAliases, templates }: { connect
                         />
                       )}
                     </div>
-                    {!conn(c.id) && <ConnectButton provider={c.id} connected={false} />}
+                    {!conn(c.id) && <ConnectButton provider={c.id} connected={false} onLeave={() => keepDraft({ chat: on ? chat : [...chat, { type: c.id, channels: [] }] })} />}
                     <Switch checked={!!on} onCheckedChange={(v) => setChat(v ? [...chat, { type: c.id, channels: [] }] : chat.filter((x) => x.type !== c.id))} aria-label={`Use ${c.label}`} />
                   </OptionCard>
                 );
@@ -464,7 +509,7 @@ export function CreateWizard({ connections, takenAliases, templates }: { connect
                         <div className="text-sm text-muted-foreground">{pick} after connecting.</div>
                       )}
                     </div>
-                    <ConnectButton provider={id} connected={!!conn(id)} />
+                    <ConnectButton provider={id} connected={!!conn(id)} onLeave={() => keepDraft({ tracker: on ? tracker : { type: id, keys: [] } })} />
                   </OptionCard>
                 );
               })}
@@ -579,7 +624,7 @@ export function CreateWizard({ connections, takenAliases, templates }: { connect
                     <span className="font-medium capitalize">{c.label}</span>
                     <span className="ml-auto truncate text-muted-foreground">{c.detail}</span>
                     {c.status !== "ok" && (
-                      <Link href={`/integrations?connect=${c.type}&return=/create`} className="text-xs font-medium hover:underline">
+                      <Link href={`/integrations?connect=${c.type}&return=/create`} onClick={() => keepDraft({ step: STEPS.length - 2 })} className="text-xs font-medium hover:underline">
                         Connect
                       </Link>
                     )}

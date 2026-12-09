@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { BookOpen, ExternalLink, Trash2 } from "lucide-react";
+import { ArrowLeft, BookOpen, ExternalLink, Trash2 } from "lucide-react";
 import { toast } from "@/lib/toast";
 import { ConfirmAction, CopyButton } from "@/components/kiln/confirm-action";
 import { PROVIDER_ICONS } from "@/components/kiln/provider-meta";
@@ -12,6 +12,7 @@ import { useAction } from "@/components/kiln/use-action";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { RETURN_KEY, returnLabel, safeReturnPath } from "@/lib/return-path";
 import { webhookUrl, type IntegrationSpec, type IntegrationState } from "@/lib/integration-catalog";
 import { completeConnect, createGitHubApp, disconnectProvider, removeGitHubApp, startConnect, testConnect } from "./actions";
 
@@ -45,15 +46,24 @@ type GitHubApp = { slug: string; owner?: string; installationId?: string; instal
 
 export function IntegrationsList({ rows, publicUrl, canAdmin, connectionsApi, githubApps = [] }: { rows: Row[]; publicUrl: string; canAdmin: boolean; connectionsApi: boolean; githubApps?: GitHubApp[] }) {
   const sp = useSearchParams();
-  // ?open=<id> opens that integration's panel (Studio's "Add repository" links to ?open=github).
+  // ?open=<id> (or ?connect=<id>) opens that integration's panel (Studio's "Add repository" links to ?open=github).
   const [open, setOpen] = useState<string | undefined>(() => {
-    const id = sp.get("open");
+    const id = sp.get("open") ?? sp.get("connect");
     return id && rows.some((r) => r.spec.id === id) ? id : undefined;
   });
   const [removing, setRemoving] = useState<Row>();
   const [pending, run] = useAction();
   const router = useRouter();
   const path = usePathname();
+
+  // ?return=/create (the factory wizard) gets a link back. Kept in the tab's session storage because
+  // an OAuth round trip comes back here without the query.
+  const [returnTo, setReturnTo] = useState<string | null>(null);
+  useEffect(() => {
+    const fromQuery = safeReturnPath(sp.get("return"));
+    if (fromQuery) sessionStorage.setItem(RETURN_KEY, fromQuery);
+    setReturnTo(fromQuery ?? safeReturnPath(sessionStorage.getItem(RETURN_KEY)));
+  }, [sp]);
 
   // OAuth providers send people back here with ?provider=…&connected=1 or &error=…
   useEffect(() => {
@@ -81,6 +91,14 @@ export function IntegrationsList({ rows, publicUrl, canAdmin, connectionsApi, gi
   const current = rows.find((r) => r.spec.id === open);
   return (
     <>
+      {returnTo && (
+        <div className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-violet-200 bg-violet-50/60 px-4 py-3 text-sm dark:border-violet-500/30 dark:bg-violet-500/10">
+          <span className="text-muted-foreground">{returnTo.startsWith("/create") ? "Your factory setup is saved. " : ""}Go back when you are done connecting.</span>
+          <Button variant="outline" size="sm" render={<Link href={returnTo} onClick={() => sessionStorage.removeItem(RETURN_KEY)} />} nativeButton={false}>
+            <ArrowLeft /> {returnLabel(returnTo)}
+          </Button>
+        </div>
+      )}
       <div className="overflow-hidden rounded-xl border bg-muted/60 dark:bg-muted/30">
         {rows.map((row) => {
           const on = row.state !== "off";

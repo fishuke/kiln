@@ -146,10 +146,13 @@ describe("session follow-through: after the merge", () => {
     expect(await kiln.followThrough.check(done)).toEqual([]);
   });
 
-  it("ends the watch when the merge commit's checks pass", async () => {
+  it("keeps watching while the merge commit has no checks yet, and ends the watch when they pass", async () => {
     const { kiln, forge, wi } = await session();
-    await forge.merge(repo, wi.pr!.number, "alice");
+    const merged = await forge.merge(repo, wi.pr!.number, "alice");
     const done = (await kiln.workflow.onPullRequestMerged("acme/web", wi.pr!.number, "alice"))!;
+    forge.setChecks(repo, merged.mergeSha!, { status: "success", runs: [] });
+    expect(await kiln.followThrough.check(done)).toEqual([]);
+    forge.setChecks(repo, merged.mergeSha!, { status: "success", runs: [{ name: "ci", conclusion: "success" }] });
     expect(await kiln.followThrough.check(done)).toEqual([{ pr: "acme/web#1", outcome: "post_merge_passed" }]);
     expect(await kiln.followThrough.check(done)).toEqual([]);
     expect(kiln.workflow.list()).toHaveLength(1);

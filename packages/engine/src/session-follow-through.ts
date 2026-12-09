@@ -93,9 +93,12 @@ export class SessionFollowThrough {
     if (!pr?.mergeSha) return undefined;
     const checks = await forge.checks(repo, pr.mergeSha);
     const failed = checks.runs.filter((r) => FAILED.has(r.conclusion));
-    if (checks.runs.some((r) => RUNNING.has(r.conclusion))) return undefined;
+    // Right after a merge the commit often has no checks yet: no checks is not a pass, so keep watching.
+    if (!checks.runs.length || checks.runs.some((r) => RUNNING.has(r.conclusion))) return undefined;
     journal.sent.push(key);
     if (!failed.length) return "post_merge_passed";
+    // Saved before the fix starts, so a later failure in this check cannot start a second one.
+    this.k.store.put(C.followThrough, journal);
     const fix = await this.k.workflow.create({
       factory: wi.factory,
       title: `Fix ${pr.base} after ${pr.repo}#${pr.number}`,
@@ -115,7 +118,7 @@ export class SessionFollowThrough {
       repo: pr.repo,
       correlationKey: key,
     });
-    void this.k.workflow.advance(fix.id);
+    this.k.workflow.advance(fix.id).catch((err) => this.k.audit("kiln", "session.post_merge_start_failed", fix.id, { error: err instanceof Error ? err.message : String(err) }));
     this.k.audit("kiln", "session.post_merge_failed", wi.id, { pr: `${pr.repo}#${pr.number}`, sha: pr.mergeSha, checks: failed.map((r) => r.name), fix: fix.id });
     await this.k.notify(wi, `Checks failed on ${pr.base} after ${pr.url} was merged (${names(failed)}). I started fixing it: ${this.k.link(`/runs/${fix.id}`)}`);
     return "post_merge_failed";

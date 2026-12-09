@@ -122,16 +122,20 @@ export class Workflow {
   }
 
   private save(wi: Item): Item {
-    // A stage saves the copy it read when it started: what a review recorded meanwhile is kept, unless this copy clears it.
-    const stored = this.k.store.get<Item>(C.workItems, wi.id);
-    if (stored && stored !== wi) {
-      if (!("revisionPending" in wi) && stored.revisionPending) wi.revisionPending = stored.revisionPending;
-      const reviews = [...new Set([...(stored.handledReviews ?? []), ...(wi.handledReviews ?? [])])];
-      if (reviews.length) wi.handledReviews = reviews.slice(-50);
-    }
+    this.keepHandledReviews(wi);
     wi.updatedAt = this.k.clock.now().toISOString();
     this.k.store.put(C.workItems, wi);
     return wi;
+  }
+
+  /**
+   * A stage saves the copy of the item it read when it started. Reviews recorded meanwhile (onReviewSubmitted) would be
+   * lost with it, and a review handled twice, so the stored list and the copy's are merged. Only this list: it only grows.
+   */
+  private keepHandledReviews(wi: Item) {
+    const stored = this.k.store.get<Item>(C.workItems, wi.id)?.handledReviews;
+    if (!stored?.length) return;
+    wi.handledReviews = [...new Set([...stored, ...(wi.handledReviews ?? [])])].slice(-50);
   }
 
   /** Change fields of a stored item (not its state) and save it. */
@@ -485,15 +489,14 @@ export class Workflow {
 
   /** Findings that could not reach the stage at work send the task back to build now that it ended (see onReviewSubmitted). */
   private applyPendingRevision(id: string): boolean {
+    const pending = this.k.store.get<PendingRevision>(C.pendingRevisions, id);
+    if (!pending) return false;
     const wi = this.get(id);
-    const pending = wi?.revisionPending;
-    if (!wi || !pending) return false;
-    wi.revisionPending = undefined;
-    const idx = wi.plan?.stages.findIndex((st) => st.kind === "build") ?? -1;
-    if (!isActive(wi.state) || wi.state === "blocked" || idx < 0) {
-      this.save(wi);
-      return false;
-    }
+    const idx = wi?.plan?.stages.findIndex((st) => st.kind === "build") ?? -1;
+    // A blocked task keeps them until it runs again; a finished one has nothing to build.
+    if (wi?.state === "blocked") return false;
+    this.k.store.delete(C.pendingRevisions, id);
+    if (!wi || !isActive(wi.state) || idx < 0) return false;
     for (const g of this.k.gates.list({ workItemId: id, state: "open" })) if (g.kind === "merge") this.k.store.put(C.gates, { ...g, state: "expired", decidedBy: "kiln:revision" });
     wi.plan!.cursor = idx;
     wi.review = { verdict: "changes_requested", findings: pending.findings, reviewers: pending.reviewers };
@@ -2077,10 +2080,13 @@ export class Workflow {
           this.k.audit(by, "work_item.steer_failed", wi.id, { run: live.id, error: err instanceof Error ? err.message : String(err) });
         }
       }
-      // The stage at work keeps its course; once it ends, the build runs again with every finding so far.
-      this.update(wi.id, (w) => {
-        const prev = w.revisionPending;
-        w.revisionPending = { findings: prev ? [...prev.findings, deliver] : findings, reviewers: [...new Set([...(prev?.reviewers ?? now.review!.reviewers), by])] };
+      // The stage at work keeps its course; once it ends, the build runs again with every finding so far. The findings are
+      // kept apart from the item, which the stage at work saves from its own copy.
+      const prev = this.k.store.get<PendingRevision>(C.pendingRevisions, wi.id);
+      this.k.store.put<PendingRevision>(C.pendingRevisions, {
+        id: wi.id,
+        findings: prev ? [...prev.findings, deliver] : findings,
+        reviewers: [...new Set([...(prev?.reviewers ?? now.review!.reviewers), by])],
       });
       void this.advance(wi.id);
       return;
@@ -2102,6 +2108,9 @@ export class Workflow {
     return true;
   }
 }
+
+/** Review findings waiting for the stage at work to end (keyed by work item id). */
+type PendingRevision = { id: string; findings: string[]; reviewers: string[] };
 
 /** Blocked because Kiln parked the task for a pull request closed without merging, and for nothing since. */
 function isClosedPark(wi: WorkItem): boolean {

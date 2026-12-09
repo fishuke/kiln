@@ -208,7 +208,7 @@ describe("task statuses: no dead ends (#56)", () => {
     };
     await review("- a.ts:5: use a constant", "ada", "20");
     expect(kiln.auditLog().find((a) => a.action === "work_item.steer_failed")).toMatchObject({ target: wi.id });
-    expect(kiln.workflow.get(wi.id)!.revisionPending?.findings).toEqual(["changes requested", "- a.ts:5: use a constant"]);
+    expect(kiln.store.get<{ id: string; findings: string[] }>("pending_revisions", wi.id)?.findings).toEqual(["changes requested", "- a.ts:5: use a constant"]);
     await finish();
     await kiln.workflow.advance(wi.id);
     // The held build, then one more for the findings it could not hear.
@@ -218,7 +218,48 @@ describe("task statuses: no dead ends (#56)", () => {
     expect(buildRuns.length).toBe(before + 2);
     expect(last.prompt).toContain("- a.ts:5: use a constant");
     expect(last.prompt).toContain("- changes requested");
-    expect(kiln.workflow.get(wi.id)!.revisionPending).toBeUndefined();
+    expect(kiln.store.get("pending_revisions", wi.id)).toBeUndefined();
+  });
+
+  it("each review that misses the build at work runs the build again, twice in a row (#56)", async () => {
+    // Every revision's build waits for a release, so the next review lands while it runs; steering always fails.
+    const holds: (() => void)[] = [];
+    let started = () => {};
+    let building = new Promise<void>((r) => (started = r));
+    const harness = new FakeHarness(async (ctx) => {
+      if (ctx.opts.prompt.includes("Review findings to address")) {
+        started();
+        await new Promise<void>((r) => holds.push(r));
+      }
+      return edit(ctx);
+    });
+    const { kiln } = createTestKiln({ forge: new FakeForge(), preview: false, harness: () => harness });
+    kiln.runs.steer = async () => {
+      throw new Error("run ended");
+    };
+    const wi = await kiln.workflow.create({ factory: "webapp", title: "Fix login", body: "", source: { provider: "api" }, requester: "a@acme.test" });
+    await kiln.workflow.advance(wi.id);
+    const pr = kiln.workflow.get(wi.id)!.pr!;
+    const builds = () => kiln.runs.list({ workItemId: wi.id }).filter((r) => r.stage === "build").length;
+    const before = builds();
+    const review = (n: number) => kiln.workflow.onReviewSubmitted(pr.repo, pr.number, `- a.ts:${n}: fix`, "ada", { via: "kiln", body: "", login: "ada", reviewId: String(n) });
+    const first = review(1);
+    for (const n of [2, 3]) {
+      await building;
+      building = new Promise<void>((r) => (started = r));
+      await review(n);
+      holds.shift()!();
+    }
+    await building;
+    holds.shift()!();
+    await first;
+    await kiln.workflow.advance(wi.id);
+    expect(builds()).toBe(before + 3);
+    const prompts = harness.started.filter((h) => h.prompt.includes("Review findings to address")).map((h) => h.prompt);
+    expect(prompts.at(-2)).toContain("a.ts:2: fix");
+    expect(prompts.at(-1)).toContain("a.ts:3: fix");
+    expect(kiln.store.get("pending_revisions", wi.id)).toBeUndefined();
+    expect(kiln.workflow.get(wi.id)!.state).toBe("handed_off");
   });
 
   it("a reopened pull request puts the task back to waiting for its merge, and a second close parks it again", async () => {

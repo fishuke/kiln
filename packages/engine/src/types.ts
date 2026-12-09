@@ -137,8 +137,6 @@ export type WorkItem = {
   costUsd: number;
   budgetUsd?: number;
   blockedReason?: string;
-  /** Review findings that came while a stage was at work and could not reach it: the build runs again with them once that stage ends. */
-  revisionPending?: { findings: string[]; reviewers: string[] };
   /** Set when Kiln parked the task because a pull request closed without merging: the reason it set, so a reopen clears only that block. */
   blockedForClose?: string;
   /** Where the last restart cut this task off and how many restarts in a row cut it off there. */
@@ -574,6 +572,8 @@ export const C = {
   workers: "workers",
   /** Events waiting for an agent foreman's next turn; deleted once the turn has read them. */
   foremanEvents: "foreman_events",
+  /** Per work item: review findings that could not reach the stage at work; the build runs again with them once it ends. Deleted when applied. */
+  pendingRevisions: "pending_revisions",
   scorerMeta: "scorer_meta",
   /** Per factory: when self-improvement last checked for failures (survives restarts). */
   selfImprovementChecks: "self_improvement_checks",

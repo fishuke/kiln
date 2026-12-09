@@ -1,6 +1,6 @@
 # ADR-021: Linear session runner: one agent session per issue
 
-Status: Accepted (2026-12-09) · Date: 2026-12-02 · Amends [ADR-009](0009-claude-agent-sdk.md) and [ADR-011](0011-agent-foreman.md) for session work items
+Status: Accepted · Date: 2026-12-02 (accepted 2026-12-09 by the owner) · Amends [ADR-009](0009-claude-agent-sdk.md) and [ADR-011](0011-agent-foreman.md) for session work items, and [ADR-018](0018-per-sandbox-egress-rules.md) for open egress
 
 ## Context
 
@@ -34,6 +34,8 @@ Everything else Kiln enforces stays the same:
 - the command guard and egress rules come from the factory (ADR-016, ADR-018),
 - budgets apply,
 - agents never merge or approve (ADR-008).
+
+ADR-016, ADR-017 and ADR-018 are still Proposed. The points above follow them as they stand, and change if they change.
 
 ## Consequences
 

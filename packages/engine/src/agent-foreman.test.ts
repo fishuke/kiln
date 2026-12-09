@@ -95,7 +95,7 @@ describe("agent foreman", { timeout: 60_000 }, () => {
     expect(told.map((e) => e.text)).toEqual([`Kiln restarted while this task was working. Runs cut off: implement (${run.id}). Decide what to run again.`]);
   });
 
-  it("stops at the restart limit when restarts keep cutting off its runs, and counts afresh once the task moves on", async () => {
+  it("stops at the restart limit when restarts keep cutting off its runs", async () => {
     const { kiln } = createTestKiln({ tree: agentTree(), preview: false });
     const wi = await kiln.workflow.create({ factory: "webapp", title: "Saved carts", body: "", source: { provider: "api" }, requester: "a@acme.test" });
     const cutOff = (turns: number) =>
@@ -110,7 +110,6 @@ describe("agent foreman", { timeout: 60_000 }, () => {
     expect(restartAt(3)).toMatchObject({ resumed: [wi.id] });
     expect(restartAt(4)).toMatchObject({ workItems: [wi.id], resumed: [] });
     expect(kiln.workflow.get(wi.id)).toMatchObject({ state: "blocked", blockedReason: expect.stringMatching(/2 times in a row while this task was at the foreman's work/) });
-
   });
 
   // Each of these, read by the foreman's next turn, shows the task moved on after the restart (ADR-025).

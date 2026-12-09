@@ -1,6 +1,6 @@
 # ADR-025: Tasks pick up again after a restart, up to a limit
 
-Status: Accepted · Date: 2026-12-09 · Amends [ADR-011](0011-agent-foreman.md)
+Status: Proposed · Date: 2026-12-09 · Amends [ADR-011](0011-agent-foreman.md)
 
 ## Context
 Runs live in the API process, so a restart (a deploy, a crash, the host rebooting) cuts off whatever was running. Pipeline tasks used to stop as blocked until a person pressed Retry, although every stage can run again. ADR-011 says that for an agent foreman "a restart doesn't stop the task": it hears which runs were cut off and decides. Neither holds up when the task's own work is what brings Kiln down (a run that exhausts the host, for example): picking up after every restart then loops forever.

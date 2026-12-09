@@ -108,6 +108,8 @@ export class Workflow {
   private readonly locks = new Map<string, Promise<void>>();
   /** Work items being cancelled right now. */
   private readonly cancelling = new Set<string>();
+  /** Session work items whose pull request is being opened (or waits for the task's lock to do so). */
+  private readonly openingPr = new Set<string>();
 
   constructor(private readonly k: Kiln) {}
 
@@ -1366,7 +1368,7 @@ export class Workflow {
     if (!this.hasBranch(wi)) return undefined;
     if (!this.changeSets(wi)) return this.ensureOnePullRequest(wi, this.repoOf(wi), draft, fail);
     for (const key of this.pushedRepos(wi)) {
-      if (this.repoByKey(wi, key) && joinChangeSet(wi, key) && changedRepos(wi).length > 1) this.say(wi, "foreman", "foreman", `${key} changed too; it joins the change set.`);
+      if (this.repoByKey(wi, key) && joinChangeSet(wi, key) && changedRepos(wi).length > 1) this.updateStored(wi, (x) => this.say(x, "foreman", "foreman", `${key} changed too; it joins the change set.`));
     }
     const pushed = new Set(this.pushedRepos(wi).map((k) => k.toLowerCase()));
     const before = (wi.prs ?? []).length;
@@ -1670,12 +1672,28 @@ export class Workflow {
    * minutes, then Kiln stops. Runs under the task's lock, so it never overlaps a turn; a turn opens its own.
    */
   ensureSessionPullRequest(id: string, pushedBy?: Run): Promise<void> {
+    if (this.openingPr.has(id)) return Promise.resolve();
+    this.openingPr.add(id);
     const prev = this.locks.get(id) ?? Promise.resolve();
     const next = prev.then(() => this.openSessionPullRequest(id, pushedBy));
-    this.locks.set(id, next.catch(() => undefined));
+    const held = next.catch(() => undefined);
+    this.locks.set(id, held);
     return next.finally(() => {
-      if (this.locks.get(id) === next) this.locks.delete(id);
+      this.openingPr.delete(id);
+      if (this.locks.get(id) === held) this.locks.delete(id);
     });
+  }
+
+  /**
+   * Whether the tick should try to open this session's pull request: it waits for a reply (no turn is running), its
+   * branch was pushed without a pull request, and no try failed or the next try is due. Cheap; no forge call.
+   */
+  sessionPullRequestDue(wi: WorkItem): boolean {
+    const item = wi as Item;
+    if (!this.isSession(item) || item.pr || !["handed_off", "blocked"].includes(item.state) || this.openingPr.has(item.id) || this.locks.has(item.id)) return false;
+    const s = item.session;
+    if (s?.prAttempts && (!s.prRetryAt || s.prRetryAt > this.k.clock.now().toISOString())) return false;
+    return this.hasBranch(item);
   }
 
   private async openSessionPullRequest(id: string, pushedBy?: Run) {

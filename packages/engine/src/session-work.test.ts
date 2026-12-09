@@ -51,6 +51,12 @@ function sessionKiln(script: FakeScript, opts: { clock?: FakeClock; sessionPrRet
   return { kiln, harness, linear, forge, start, say };
 }
 
+/** Wait until `cond` holds (the tick opens pull requests in the background). */
+async function until(cond: () => boolean, ms = 3000) {
+  for (const end = Date.now() + ms; !cond() && Date.now() < end; ) await new Promise((r) => setTimeout(r, 10));
+}
+const settle = () => new Promise((r) => setTimeout(r, 100));
+
 /** A turn that changes a file, so Kiln has a branch to push. */
 const edit: FakeScript = async (ctx) => {
   const dir = ctx.opts.cwd ? `${ctx.opts.cwd}/` : "";
@@ -307,10 +313,13 @@ describe("session work items (ADR-021)", () => {
     expect(tries).toBe(1);
     expect(said()).toEqual(["Could not open a pull request in acme/web: HTTP 502 from the forge. Kiln tries again in a few minutes."]);
     await kiln.tick();
+    await settle();
     expect(tries).toBe(1);
     for (const [minutes, expected] of [[1, 2], [5, 3], [15, 4], [60, 4]] as const) {
       clock.advance(minutes * 60_000);
       await kiln.tick();
+      await until(() => tries === expected);
+      await settle();
       expect(tries).toBe(expected);
     }
     expect(said()).toHaveLength(2);
@@ -371,5 +380,20 @@ describe("session work items (ADR-021)", () => {
     };
     await kiln.workflow.ensureSessionPullRequest(wi.id);
     expect(tries).toBe(0);
+  });
+
+  it("never holds up the tick while a turn is running", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const { kiln, start } = sessionKiln(async (ctx) => {
+      await gate;
+      return edit(ctx);
+    });
+    const wi = await start();
+    await waitFor(kiln, wi.id, ["building"]);
+    const ticked = await Promise.race([kiln.tick().then(() => true), new Promise((r) => setTimeout(() => r(false), 2000))]);
+    expect(ticked).toBe(true);
+    release();
+    expect((await waitFor(kiln, wi.id, ["handed_off"])).pr).toBeDefined();
   });
 });

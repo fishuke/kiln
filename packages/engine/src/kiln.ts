@@ -549,8 +549,9 @@ export class Kiln {
     for (const wi of this.workflow.list()) {
       if (wi.blockedReason === "waiting for CI" && wi.state === "building") await this.workflow.advance(wi.id);
       else if (wi.retryAt && wi.retryAt <= this.clock.now().toISOString() && isActive(wi.state) && wi.state !== "blocked") await this.workflow.advance(wi.id);
-      if (!wi.pr && this.workflow.isSession(wi))
-        await this.workflow
+      // Not awaited: opening a pull request never holds up the tick for the other items.
+      if (this.workflow.sessionPullRequestDue(wi))
+        void this.workflow
           .ensureSessionPullRequest(wi.id)
           .catch((err) => this.audit("kiln", "session_pr.failed", wi.id, { error: err instanceof Error ? err.message : String(err) }));
     }

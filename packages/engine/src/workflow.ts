@@ -42,6 +42,8 @@ class StoppedError extends Error {}
 const STAGE_RETRY_MS = [1, 2, 5, 10, 20, 30].map((m) => m * 60_000);
 /** How many restarts in a row may cut off the same stage before the task stops instead of picking up again. */
 const RESTART_RESUMES = 2;
+/** Agent-foreman events that show the task moved on since the last restart. */
+const RESTART_RESETS: ForemanEvent["type"][] = ["run_finished", "message", "gate_decided", "ci"];
 
 function specFrom(wi: WorkItem, res: SpecResult, run: Run): NonNullable<WorkItem["spec"]> {
   return {
@@ -343,7 +345,7 @@ export class Workflow {
 
   /**
    * After a restart no stage is in flight. A task that was working picks up again at the stage that was cut off: every
-   * stage can run again, as a retry does. If restarts keep cutting off the same stage (the stage may be what brings Kiln
+   * stage can run again. Unlike Retry, its loop counts are kept. If restarts keep cutting off the same stage (the stage may be what brings Kiln
    * down), it stops as blocked after `restartResumes` tries (default 2) instead. A session's turn, which owes a person an
    * answer, stops as blocked too. CI waits resume on the tick.
    */
@@ -363,7 +365,8 @@ export class Workflow {
       const at = this.restartPoint(item);
       const count = item.restarts?.at === at ? item.restarts.count + 1 : 1;
       if (count > limit) {
-        this.park(wi.id, `Kiln restarted ${count} times while this task was at ${at}, so it stopped instead of trying again. Retry or send a message to continue.`);
+        const why = limit === 0 ? "picking up after a restart is turned off" : `Kiln restarted ${count} times in a row while this task was at ${at}`;
+        this.park(wi.id, `Kiln restarted while this task was working and ${why}, so it stopped. Retry or send a message to continue.`);
         stopped.push(wi.id);
         continue;
       }
@@ -385,9 +388,12 @@ export class Workflow {
     return { resumed, stopped };
   }
 
-  /** Where a restart cut a task off: the same point twice in a row counts toward the restart limit. */
+  /**
+   * Where a restart cut a task off: the same point twice in a row counts toward the restart limit. An agent foreman's
+   * turns move on with every restart, so its count stays until a run or a person moves the task on (see `queue`).
+   */
   private restartPoint(wi: Item): string {
-    if (wi.plan?.mode === "agent") return `foreman turn ${wi.foreman?.turns ?? 0}`;
+    if (wi.plan?.mode === "agent") return "the foreman's work";
     const stage = wi.plan?.stages[wi.plan.cursor];
     return stage ? `stage ${stage.id}` : "the start";
   }
@@ -460,9 +466,10 @@ export class Workflow {
         this.save(wi);
       }
       const r = await this.step(wi);
-      // The stage finished or now waits: a restart from here on counts afresh.
+      // The stage finished or now waits: a restart from here on counts afresh. An agent foreman's turn only starts runs,
+      // so its count stays until one of them finishes (see `queue`).
       const after = this.get(id);
-      if (after?.restarts) {
+      if (after?.restarts && !this.isAgentMode(after)) {
         after.restarts = undefined;
         this.save(after);
       }
@@ -672,6 +679,12 @@ export class Workflow {
 
   /** Record something the agent foreman should hear about and wake it. */
   private queue(workItemId: string, type: ForemanEvent["type"], text: string, runId?: string) {
+    // A run finished in this process, or a person moved the task on: a restart from here on counts afresh.
+    const wi = RESTART_RESETS.includes(type) ? this.get(workItemId) : undefined;
+    if (wi?.restarts) {
+      wi.restarts = undefined;
+      this.save(wi);
+    }
     this.k.store.put<ForemanEvent>(C.foremanEvents, { id: newId("fev"), workItemId, at: this.k.clock.now().toISOString(), type, text, ...(runId ? { runId } : {}) });
     void this.advance(workItemId);
   }

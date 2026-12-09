@@ -131,7 +131,7 @@ describe("recovering after a restart", () => {
     kiln.store.put(C.workItems, { ...kiln.workflow.get(wi.id)!, restarts: { at: "stage build", count: 1 } });
     const stopped = recover();
     expect(stopped.recoverInterrupted()).toEqual({ runs: [], workItems: [wi.id], resumed: [] });
-    expect(stopped.workflow.get(wi.id)).toMatchObject({ state: "blocked", blockedReason: expect.stringMatching(/restarted 2 times while this task was at stage build/) });
+    expect(stopped.workflow.get(wi.id)).toMatchObject({ state: "blocked", blockedReason: expect.stringMatching(/restarted 2 times in a row while this task was at stage build/) });
 
     // Somewhere else, the count starts afresh and the task picks up at the stage it was at.
     cutOff();
@@ -161,7 +161,8 @@ describe("recovering after a restart", () => {
     const { kiln: restarted } = createTestKiln({ preview: false, store: kiln.store });
     expect(restarted.recoverInterrupted().resumed).toEqual([wi.id]);
     await waitFor(restarted, wi.id, ["handed_off"]);
-    await new Promise((r) => setTimeout(r, 50));
+    // The step that handed off has returned once its advance settles.
+    await restarted.workflow.advance(wi.id);
     expect(restarted.workflow.get(wi.id)?.restarts).toBeUndefined();
   });
 
@@ -171,7 +172,7 @@ describe("recovering after a restart", () => {
     kiln.store.put(C.workItems, { ...kiln.workflow.get(wi.id)!, state: "triaging" });
     const { kiln: restarted } = createTestKiln({ preview: false, store: kiln.store, restartResumes: 0 });
     expect(restarted.recoverInterrupted()).toEqual({ runs: [], workItems: [wi.id], resumed: [] });
-    expect(restarted.workflow.get(wi.id)).toMatchObject({ state: "blocked", blockedReason: expect.stringMatching(/restarted 1 times/) });
+    expect(restarted.workflow.get(wi.id)).toMatchObject({ state: "blocked", blockedReason: expect.stringMatching(/picking up after a restart is turned off/) });
   });
 
   it("counts restarts afresh once a person retries a task that hit the limit", async () => {

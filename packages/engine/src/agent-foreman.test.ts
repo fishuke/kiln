@@ -94,6 +94,28 @@ describe("agent foreman", { timeout: 60_000 }, () => {
     expect(told.map((e) => e.text)).toEqual([`Kiln restarted while this task was working. Runs cut off: implement (${run.id}). Decide what to run again.`]);
   });
 
+  it("stops at the restart limit when restarts keep cutting off its runs, and counts afresh once the task moves on", async () => {
+    const { kiln } = createTestKiln({ tree: agentTree(), preview: false });
+    const wi = await kiln.workflow.create({ factory: "webapp", title: "Saved carts", body: "", source: { provider: "api" }, requester: "a@acme.test" });
+    const cutOff = (turns: number) =>
+      kiln.store.put(C.workItems, { ...kiln.workflow.get(wi.id)!, state: "building", blockedReason: undefined, plan: { mode: "agent", cursor: 0, stages: [] }, foreman: { turns, idleTurns: 0, failedTurns: 0 } });
+    // Each restart lands on a later foreman turn, as it does when the foreman starts the run again; it is still the same work.
+    const restartAt = (turns: number) => {
+      cutOff(turns);
+      return createTestKiln({ tree: agentTree(), preview: false, store: kiln.store, restartResumes: 1, harness: { start: () => new Promise(() => undefined) } as never }).kiln.recoverInterrupted();
+    };
+    expect(restartAt(3)).toMatchObject({ resumed: [wi.id] });
+    expect(restartAt(4)).toMatchObject({ workItems: [wi.id], resumed: [] });
+    expect(kiln.workflow.get(wi.id)).toMatchObject({ state: "blocked", blockedReason: expect.stringMatching(/2 times in a row while this task was at the foreman's work/) });
+
+    // A run that finishes in this process, or a person's message, shows the task moved on.
+    kiln.store.put(C.workItems, { ...kiln.workflow.get(wi.id)!, restarts: { at: "the foreman's work", count: 1 } });
+    cutOff(5);
+    const { kiln: live } = createTestKiln({ tree: agentTree(), preview: false, store: kiln.store });
+    await live.workflow.message(wi.id, { by: "a@acme.test", text: "carry on" });
+    expect(live.workflow.get(wi.id)?.restarts).toBeUndefined();
+  });
+
   it("stops with a clear reason at the turn limit", async () => {
     const { kiln } = createTestKiln({ tree: agentTree(", maxTurns: 2"), preview: false });
     const wi = await kiln.workflow.create({ factory: "webapp", title: "Big change", body: "", source: { provider: "api" }, requester: "a@acme.test" });

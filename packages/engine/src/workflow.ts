@@ -1637,10 +1637,13 @@ export class Workflow {
     const wi = this.get(id) as Item | undefined;
     if (!wi || !this.isSession(wi) || !isActive(wi.state)) return;
     this.addMessage(id, by, text, attachments);
+    // The agent reads the files from the conversation; the turn names them.
+    if (attachments.length) text = `${text}\n(attached ${attachments.map((a) => a.name).join(", ")})`;
     if (!this.k.runs.mayFollowUpTask(wi, by)) {
       this.k.audit(by, "work_item.followup_declined", id, { via });
       return;
     }
+    this.unparkSession(id, by);
     const live = this.k.runs.list({ workItemId: id }).find((r) => this.k.runs.isActive(r.id) && r.status === "running");
     if (live) {
       try {
@@ -1651,15 +1654,17 @@ export class Workflow {
       }
     }
     const fresh = this.get(id) as Item;
-    const files = attachments.length ? `\n(attached ${attachments.map((a) => a.name).join(", ")})` : "";
-    fresh.session = { ...(fresh.session ?? { turns: 1, pending: [] }), pending: [...(fresh.session?.pending ?? []), { by, text: `${text}${files}` }] };
+    fresh.session = { ...(fresh.session ?? { turns: 1, pending: [] }), pending: [...(fresh.session?.pending ?? []), { by, text }] };
     this.save(fresh);
-    // A parked session (a restart, a failed turn) goes back to work on the message.
-    if (fresh.state === "blocked") {
-      fresh.blockedReason = undefined;
-      this.move(fresh, "handed_off", `continued by ${by}`);
-    }
     void this.advance(id);
+  }
+
+  /** A parked session (a restart, a failed turn) goes back to work on a message: its next turn runs. */
+  private unparkSession(id: string, by: string) {
+    const wi = this.get(id);
+    if (wi?.state !== "blocked") return;
+    wi.blockedReason = undefined;
+    this.move(wi, "handed_off", `continued by ${by}`);
   }
 
   /**

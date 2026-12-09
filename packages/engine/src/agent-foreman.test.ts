@@ -111,13 +111,47 @@ describe("agent foreman", { timeout: 60_000 }, () => {
     expect(restartAt(4)).toMatchObject({ workItems: [wi.id], resumed: [] });
     expect(kiln.workflow.get(wi.id)).toMatchObject({ state: "blocked", blockedReason: expect.stringMatching(/2 times in a row while this task was at the foreman's work/) });
 
-    // A run that finishes in this process, or a person's message, shows the task moved on.
-    kiln.store.put(C.workItems, { ...kiln.workflow.get(wi.id)!, restarts: { at: "the foreman's work", count: 1 } });
-    cutOff(5);
-    const { kiln: live } = createTestKiln({ tree: agentTree(), preview: false, store: kiln.store });
-    await live.workflow.message(wi.id, { by: "a@acme.test", text: "carry on" });
-    expect(live.workflow.get(wi.id)?.restarts).toBeUndefined();
   });
+
+  // Each of these, read by the foreman's next turn, shows the task moved on after the restart (ADR-025).
+  const movedOn: { name: string; event?: ForemanEvent["type"]; ciWait?: boolean }[] = [
+    { name: "a run that finished", event: "run_finished" },
+    { name: "a person's message", event: "message" },
+    { name: "a gate decision", event: "gate_decided" },
+    { name: "a CI wait that finished", ciWait: true },
+  ];
+  for (const c of movedOn) {
+    it(`counts restarts afresh after ${c.name}, but not before the restart or on a nudge`, async () => {
+      const { kiln } = createTestKiln({ tree: agentTree(), preview: false });
+      const wi = await kiln.workflow.create({ factory: "webapp", title: "Saved carts", body: "", source: { provider: "api" }, requester: "a@acme.test" });
+      const at = (s: number) => new Date(Date.parse("2020-01-01T00:00:00Z") + s * 1000).toISOString();
+      const event = (type: ForemanEvent["type"], s: number) => kiln.store.put<ForemanEvent>(C.foremanEvents, { id: `fev_${type}_${s}`, workItemId: wi.id, at: at(s), type, text: type });
+      const cutOff = () =>
+        kiln.store.put(C.workItems, {
+          ...kiln.workflow.get(wi.id)!,
+          state: "building",
+          plan: { mode: "agent", cursor: 0, stages: [] },
+          foreman: { turns: 3, idleTurns: 0, failedTurns: 0 },
+          restarts: { at: "the foreman's work", count: 1 },
+          blockedReason: c.ciWait ? "waiting for CI" : undefined,
+        });
+      // Before the restart, or a nudge after it: the count stays.
+      cutOff();
+      if (c.event) event(c.event, 1);
+      event("restarted", 2);
+      event("nudge", 3);
+      if (c.ciWait) kiln.store.put(C.workItems, { ...kiln.workflow.get(wi.id)!, blockedReason: undefined });
+      await kiln.workflow.advance(wi.id);
+      expect(kiln.workflow.get(wi.id)?.restarts).toEqual({ at: "the foreman's work", count: 1 });
+
+      // After the restart: the count starts afresh.
+      cutOff();
+      event("restarted", 4);
+      if (c.event) event(c.event, 5);
+      await kiln.workflow.advance(wi.id);
+      expect(kiln.workflow.get(wi.id)?.restarts).toBeUndefined();
+    });
+  }
 
   it("stops with a clear reason at the turn limit", async () => {
     const { kiln } = createTestKiln({ tree: agentTree(", maxTurns: 2"), preview: false });

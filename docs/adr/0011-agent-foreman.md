@@ -14,9 +14,7 @@ A factory can set `foreman: { mode: agent }`. The foreman of each task is then a
 
 ## Consequences
 - Waiting costs nothing, and a restart doesn't stop the task: the foreman hears which runs were cut off and decides.
+- Amended by [ADR-025](0025-restart-resume-limit.md): restarts that keep cutting off the same work stop the task after a limit.
 - Durability, the per-item lock, gates and "people merge" (ADR-002, ADR-008) are unchanged. The agent foreman is another way to choose the next step, not a new workflow engine.
 - No harness needs session resume: continuity comes from the digest, so every harness works, and every decision is a recorded run with its prompt and result.
 - `pipeline` stays the default until the agent mode has proven itself on real work.
-
-## Amendment (2026-12-09, #47): a limit on picking up after restarts
-"A restart doesn't stop the task" still holds for a single restart, and now for pipeline tasks too: the task picks up where it was. It no longer holds without limit. If what brings Kiln down is the task's own work (a run that exhausts the host, for example), picking up after every restart loops forever. So when restarts keep cutting off the same work, more than `KILN_RESTART_RESUMES` times in a row (default 2), the task stops as blocked with the reason, and a person retries or sends a message. For an agent foreman, "the same work" is the foreman's work as a whole, because every turn ends in a wait: the count starts afresh only when a run or a CI wait finishes while Kiln is up, or a person moves the task on (a message, a gate decision, Retry). `0` turns picking up off.

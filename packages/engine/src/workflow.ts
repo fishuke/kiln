@@ -42,8 +42,8 @@ class StoppedError extends Error {}
 const STAGE_RETRY_MS = [1, 2, 5, 10, 20, 30].map((m) => m * 60_000);
 /** How many restarts in a row may cut off the same stage before the task stops instead of picking up again. */
 const RESTART_RESUMES = 2;
-/** Agent-foreman events that show the task moved on since the last restart (CI finishing clears it in `foremanTurn`). */
-const RESTART_RESETS: ForemanEvent["type"][] = ["run_finished", "message", "gate_decided"];
+/** Agent-foreman events that show the task moved on since the last restart (ADR-025). */
+const RESTART_RESETS: ForemanEvent["type"][] = ["run_finished", "message", "gate_decided", "ci"];
 
 function specFrom(wi: WorkItem, res: SpecResult, run: Run): NonNullable<WorkItem["spec"]> {
   return {
@@ -679,12 +679,6 @@ export class Workflow {
 
   /** Record something the agent foreman should hear about and wake it. */
   private queue(workItemId: string, type: ForemanEvent["type"], text: string, runId?: string) {
-    // A run finished in this process, or a person moved the task on: a restart from here on counts afresh.
-    const wi = RESTART_RESETS.includes(type) ? this.get(workItemId) : undefined;
-    if (wi?.restarts) {
-      wi.restarts = undefined;
-      this.save(wi);
-    }
     this.k.store.put<ForemanEvent>(C.foremanEvents, { id: newId("fev"), workItemId, at: this.k.clock.now().toISOString(), type, text, ...(runId ? { runId } : {}) });
     void this.advance(workItemId);
   }
@@ -704,8 +698,6 @@ export class Workflow {
       const checks = wi.branch ? await this.checksOfSet(wi) : { status: "success" as const, runs: [] };
       if (checks.status === "pending") return "wait";
       wi.blockedReason = undefined;
-      // CI finished while Kiln was up: the task moved on, so a restart from here on counts afresh.
-      wi.restarts = undefined;
       this.save(wi);
       const failed = checks.runs.filter((r) => r.conclusion !== "success").map((r) => r.name);
       this.k.store.put<ForemanEvent>(C.foremanEvents, { id: newId("fev"), workItemId: wi.id, at: this.k.clock.now().toISOString(), type: "ci", text: checks.status === "failure" ? `CI failed: ${failed.join(", ")}` : "CI passed" });
@@ -725,6 +717,10 @@ export class Workflow {
       await this.absorbRun(wi, e.runId);
       this.k.store.put<ForemanEvent>(C.foremanEvents, { ...e, absorbed: true });
     }
+    // A run finished in this process, CI finished or a person moved the task on after the last restart: a restart
+    // from here on counts afresh (ADR-025). Done here, under the per-item lock, so a concurrent save cannot undo it.
+    const sinceRestart = events.slice(events.findLastIndex((e) => e.type === "restarted") + 1);
+    if (wi.restarts && sinceRestart.some((e) => RESTART_RESETS.includes(e.type))) wi.restarts = undefined;
     st.turns += 1;
     if (wi.state === "received") wi = this.move(wi, "triaging", "the foreman is on it");
     this.save(wi);

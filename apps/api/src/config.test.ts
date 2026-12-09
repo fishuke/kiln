@@ -10,6 +10,6 @@ describe("KILN_RESTART_RESUMES", () => {
   });
 
   it("refuses anything else with a clear message instead of dropping it", () => {
-    for (const bad of ["abc", "1.5", "-1"]) expect(() => restartResumes(bad)).toThrow(/KILN_RESTART_RESUMES must be a whole number, 0 or more/);
+    for (const bad of ["abc", "1.5", "-1", "0x10", "1e1", " 3", " "]) expect(() => restartResumes(bad)).toThrow(/KILN_RESTART_RESUMES must be a whole number, 0 or more/);
   });
 });

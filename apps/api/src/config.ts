@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { z } from "zod";
 import { GitHubOAuthClient, issueToken, type GitHubOAuth } from "@kiln/auth";
 import { AnthropicProvider, FakeProvider, JevProvider, LlmProvider, type DecisionProvider } from "@kiln/decide";
 import { loadTree } from "@kiln/definitions";
@@ -359,10 +360,10 @@ function appForge(apps: () => HttpGitHubAppAuth[], hosts: { baseUrl: string; web
 
 /** KILN_RESTART_RESUMES: a whole number, 0 or more; unset or empty keeps the default. Anything else stops startup. */
 export function restartResumes(value: string | undefined): number | undefined {
-  if (value === undefined || value.trim() === "") return undefined;
-  const n = Number(value);
-  if (!Number.isInteger(n) || n < 0) throw new Error(`KILN_RESTART_RESUMES must be a whole number, 0 or more (got "${value}")`);
-  return n;
+  if (value === undefined || value === "") return undefined;
+  const parsed = z.string().regex(/^\d+$/).transform(Number).safeParse(value);
+  if (!parsed.success) throw new Error(`KILN_RESTART_RESUMES must be a whole number, 0 or more (got "${value}")`);
+  return parsed.data;
 }
 
 /** A whole number above zero from an environment variable, else undefined (the engine's default). */

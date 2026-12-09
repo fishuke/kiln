@@ -1,6 +1,7 @@
 import { FakeHarness, type FakeScript } from "@kiln/harness";
 import { FakeForge } from "@kiln/integrations";
 import { describe, expect, it } from "vitest";
+import { transition, TransitionError } from "./state";
 import { createTestKiln, sampleTree, waitFor } from "./testing";
 
 /** Answers without touching a file: no branch, no pull request. */
@@ -118,6 +119,13 @@ describe("task statuses: no dead ends (#56)", () => {
     await kiln.workflow.onPullRequestReopened(done.pr!.repo, done.pr!.number);
     expect(kiln.workflow.get(wi.id)!.state).toBe("handed_off");
     expect(openMerge()).toHaveLength(1);
+    expect(openMerge()[0]).toMatchObject({ title: "Review", question: "Merge it" });
+    // A second close and reopen brings back only the gate that close expired.
+    await kiln.workflow.onPullRequestClosed(done.pr!.repo, done.pr!.number);
+    const expired = kiln.gates.list({ workItemId: wi.id }).filter((g) => g.state === "expired");
+    expect(expired.every((g) => g.decidedAt && g.decision === "closed")).toBe(true);
+    await kiln.workflow.onPullRequestReopened(done.pr!.repo, done.pr!.number);
+    expect(openMerge()).toHaveLength(1);
   });
 
   it("a reopened pull request puts the task back to waiting for its merge, and a second close parks it again", async () => {
@@ -136,7 +144,7 @@ describe("task statuses: no dead ends (#56)", () => {
   it("a pull request closed while a turn runs parks the task when the turn ends, not under it", async () => {
     let close: (() => Promise<unknown>) | undefined;
     let turn = 0;
-    const { kiln, start, turns } = session(async (ctx) => {
+    const { kiln, start } = session(async (ctx) => {
       turn += 1;
       const dir = ctx.opts.cwd ? `${ctx.opts.cwd}/` : "";
       await ctx.opts.sandbox.writeFile(`${dir}turn-${turn}.txt`, ctx.opts.prompt);
@@ -155,12 +163,44 @@ describe("task statuses: no dead ends (#56)", () => {
     const after = kiln.workflow.get(id)!;
     expect(after.state).toBe("blocked");
     expect(after.blockedReason).toMatch(/closed without merging/);
-    void turns;
+  });
+
+  it("a GitHub review on a session runs one turn even when the webhook is delivered twice, and counts as its first review", async () => {
+    const { kiln, harness, start, turns } = session(edit);
+    const wi = await start();
+    const review = (deliveryId: string) =>
+      kiln.automations.handle({ provider: "github", event: "pull_request_review_submitted", data: { repo: wi.pr!.repo, number: wi.pr!.number, text: "Rename the button.", author: "ada", review_state: "changes_requested" }, deliveryId });
+    await review("r1");
+    await review("r1-again");
+    const after = await turns(wi.id, 2);
+    await new Promise((r) => setTimeout(r, 200));
+    expect(harness.started).toHaveLength(2);
+    expect(harness.started[1]!.prompt).toContain("Rename the button.");
+    expect(after.pr?.firstReviewAt).toBeDefined();
+  });
+
+  it("GitHub's pull request closed and reopened events reach the task", async () => {
+    const { kiln, start } = session(edit);
+    const wi = await start();
+    const data = { repo: wi.pr!.repo, number: wi.pr!.number };
+    await kiln.automations.handle({ provider: "github", event: "pull_request_closed", data, deliveryId: "c1" });
+    expect(kiln.workflow.get(wi.id)!.state).toBe("blocked");
+    await kiln.automations.handle({ provider: "github", event: "pull_request_reopened", data, deliveryId: "o1" });
+    expect(kiln.workflow.get(wi.id)!.state).toBe("handed_off");
   });
 
   it("only a person or a merge completes an answered session (ADR-008)", async () => {
-    const { kiln, start } = session(answer);
+    const { kiln, start, turns } = session(answer);
     const wi = await start();
+    // Turns end, follow-ups run, retries run: none of it completes the task.
+    await kiln.workflow.message(wi.id, { by: "a@acme.test", text: "thanks, one more", via: "web" });
+    await turns(wi.id, 2);
+    kiln.workflow.park(wi.id, "parked");
+    await kiln.workflow.retry(wi.id, "a@acme.test");
+    await turns(wi.id, 3);
+    expect(kiln.workflow.get(wi.id)!.state).toBe("handed_off");
+    // The state machine refuses complete without a merge or a person's confirmation.
+    expect(() => transition(kiln.workflow.get(wi.id)!, "complete", new Date().toISOString())).toThrow(TransitionError);
     const done = await kiln.workflow.complete(wi.id, { by: "human", ref: "a@acme.test" });
     expect(done?.state).toBe("complete");
   });

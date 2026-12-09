@@ -1858,7 +1858,8 @@ export class Workflow {
     upsertPr(wi, { ...prev, closedAt: this.k.clock.now().toISOString() });
     this.say(wi, "kiln", "system", `${repo}#${number} was closed without merging. Reopen it, or tell me how to continue.`);
     this.save(wi);
-    for (const g of this.k.gates.list({ workItemId: wi.id, state: "open" })) if (g.kind === "merge") this.k.store.put(C.gates, { ...g, state: "expired", decidedBy: "forge:closed" });
+    const at = this.k.clock.now().toISOString();
+    for (const g of this.k.gates.list({ workItemId: wi.id, state: "open" })) if (g.kind === "merge") this.k.store.put(C.gates, { ...g, state: "expired", decision: "closed", decidedBy: `forge:closed:${repo}#${number}`, decidedAt: at });
     // Work in flight (a turn, a revision) finishes first: hand-off parks it then (see handoff and sessionTurn).
     if (wi.state === "handed_off" || wi.state === "blocked") this.parkClosed(wi.id);
     await this.k.notify(wi, `${repo}#${number} was closed; "${wi.title}" needs a person.`);
@@ -1870,6 +1871,7 @@ export class Workflow {
     const wi = this.byPullRequest(repo, number) as Item | undefined;
     const prev = wi && prFor(wi, repo);
     if (!wi || !isActive(wi.state) || !prev?.closedAt) return wi;
+    const closedAt = prev.closedAt;
     upsertPr(wi, { ...prev, closedAt: undefined });
     this.say(wi, "kiln", "system", `${repo}#${number} was reopened.`);
     this.save(wi);
@@ -1881,9 +1883,9 @@ export class Workflow {
     const fresh = this.get(wi.id) as Item;
     fresh.blockedReason = undefined;
     this.move(fresh, "handed_off", `${repo}#${number} reopened`);
-    // The merge gate the close expired opens again (a session has none).
-    const expired = this.k.gates.list({ workItemId: wi.id }).some((g) => g.kind === "merge" && g.decidedBy === "forge:closed");
-    if (expired && fresh.pr) await this.k.gates.open({ workItem: fresh, kind: "merge", name: "merge", title: `Review "${fresh.title}"`, question: `Review the changes, then merge ${fresh.pr.url}.`, evidence: [{ label: "Pull request", url: fresh.pr.url }] });
+    // The merge gates this close expired open again, as they were (a session has none).
+    const expired = this.k.gates.list({ workItemId: wi.id }).filter((g) => g.kind === "merge" && g.decidedBy === `forge:closed:${repo}#${number}` && (g.decidedAt ?? "") >= closedAt);
+    for (const g of expired) await this.k.gates.open({ workItem: fresh, kind: g.kind, name: g.name, def: this.gateDef(fresh, g.name), title: g.title, question: g.question, evidence: g.evidence, assignees: g.assignees });
     return this.get(wi.id);
   }
 
@@ -1900,8 +1902,8 @@ export class Workflow {
     const names = closed.map((p) => `${p.repo}#${p.number}`).join(", ");
     const reason =
       (wi.prs ?? []).length > 1
-        ? `${names} was closed without merging; the change set cannot ship as a whole. Reopen it, send a message to continue, or cancel the task.`
-        : `${names} was closed without merging. Reopen it, send a message to continue, or cancel the task.`;
+        ? `${names} was closed without merging; the change set cannot ship as a whole. Reopen it to continue, or cancel the task.`
+        : `${names} was closed without merging. Reopen it to continue, or cancel the task.`;
     if (wi.state === "blocked") this.update(id, (w) => {
       w.blockedReason = reason;
     });

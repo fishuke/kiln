@@ -423,8 +423,9 @@ export class AutomationService {
       const wi = items.find((w) => hasPullRequest(w, String(d.repo), Number(d.number)));
       if (wi) {
         // A review on a session's pull request is the next message in the session (ADR-021).
-        if (this.k.workflow.isSession(wi)) await this.k.workflow.sessionMessage(wi.id, this.person("github", String(d.author ?? "reviewer")), `Pull request review: ${d.text ?? "changes requested"}`, "github", [], { review: true });
-        else await this.k.workflow.onReviewSubmitted(d.repo, d.number, String(d.text ?? "changes requested"), String(d.author ?? "reviewer"), undefined, "github");
+        // A session's review is its next message; onReviewSubmitted dedupes redeliveries and records the first review.
+        const author = String(d.author ?? "reviewer");
+        await this.k.workflow.onReviewSubmitted(d.repo, d.number, String(d.text ?? "changes requested"), this.k.workflow.isSession(wi) ? this.person("github", author) : author, undefined, "github");
         return [wi.id];
       }
     }

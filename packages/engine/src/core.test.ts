@@ -83,7 +83,7 @@ describe("errors and retries", () => {
 });
 
 describe("recovering after a restart", () => {
-  it("stops runs and tasks a restart cut off, so they can be retried instead of showing as working forever", async () => {
+  it("stops runs a restart cut off and picks their tasks up again where they were", async () => {
     const { kiln } = createTestKiln({ preview: false });
     const sha = kiln.defs.require("webapp").appliedSha!;
     const wi = await kiln.workflow.create({
@@ -97,7 +97,7 @@ describe("recovering after a restart", () => {
     const done = await kiln.runs.execute({ factory: "webapp", sha, agent: "foreman", prompt: "build it", push: false });
     // What the store holds when the server dies mid-build: a run saved as running and its open command question.
     kiln.store.put(C.runs, { ...done, status: "running", workItemId: wi.id, finishedAt: undefined });
-    kiln.store.put(C.workItems, { ...kiln.workflow.get(wi.id)!, state: "building" });
+    kiln.store.put(C.workItems, { ...kiln.workflow.get(wi.id)!, state: "triaging" });
     kiln.store.put(C.workItems, { ...kiln.workflow.get(ciWait.id)!, state: "building", blockedReason: "waiting for CI" });
     const gate = await kiln.gates.open({
       workItem: kiln.workflow.get(wi.id)!,
@@ -109,14 +109,46 @@ describe("recovering after a restart", () => {
     });
 
     const { kiln: restarted } = createTestKiln({ preview: false, store: kiln.store });
-    expect(restarted.recoverInterrupted()).toEqual({ runs: [done.id], workItems: [wi.id] });
+    expect(restarted.recoverInterrupted()).toEqual({ runs: [done.id], workItems: [], resumed: [wi.id] });
 
     expect(restarted.runs.get(done.id)).toMatchObject({ status: "blocked", error: { code: "interrupted_by_restart" } });
     expect(restarted.runs.events(done.id).at(-1)).toMatchObject({ type: "finished", text: "blocked" });
     expect(restarted.gates.get(gate.id)).toMatchObject({ state: "expired", decidedBy: "kiln:restart" });
-    expect(restarted.workflow.get(wi.id)).toMatchObject({ state: "blocked", blockedReason: expect.stringMatching(/restarted/) });
     expect(restarted.workflow.get(ciWait.id)?.state).toBe("building");
-    expect(restarted.recoverInterrupted()).toEqual({ runs: [], workItems: [] });
+    const finished = await waitFor(restarted, wi.id, ["handed_off"]);
+    expect(finished.conversation.map((m) => m.text)).toContain("Kiln restarted while this task was working. Picking up again at the start.");
+    expect(finished.restarts).toBeUndefined();
+  });
+
+  it("picks up at the stage that was cut off, and stops instead once restarts keep cutting off the same stage", async () => {
+    const { kiln } = createTestKiln({ preview: false });
+    const wi = await kiln.workflow.create({ factory: "webapp", title: "Save room lists", body: "- whitelist", source: { provider: "api" }, requester: "a@acme.test" });
+    const plan = { mode: "foreman", cursor: 1, stages: [{ id: "triage", kind: "triage" }, { id: "build", kind: "build", agent: "implement" }, { id: "handoff", kind: "handoff", action: "handoff" }] };
+    const cutOff = () => kiln.store.put(C.workItems, { ...kiln.workflow.get(wi.id)!, state: "building", plan, triage: { kind: "feature", size: "s" } });
+    cutOff();
+    const recover = () => createTestKiln({ preview: false, store: kiln.store, restartResumes: 1 }).kiln;
+    // A store that already holds a restart at this stage: the next restart there is one too many.
+    kiln.store.put(C.workItems, { ...kiln.workflow.get(wi.id)!, restarts: { at: "stage build", count: 1 } });
+    const stopped = recover();
+    expect(stopped.recoverInterrupted()).toEqual({ runs: [], workItems: [wi.id], resumed: [] });
+    expect(stopped.workflow.get(wi.id)).toMatchObject({ state: "blocked", blockedReason: expect.stringMatching(/restarted 2 times while this task was at stage build/) });
+
+    // Somewhere else, the count starts afresh and the task picks up at the stage it was at.
+    cutOff();
+    kiln.store.put(C.workItems, { ...kiln.workflow.get(wi.id)!, blockedReason: undefined, restarts: { at: "stage triage", count: 1 } });
+    const resumed = recover();
+    expect(resumed.recoverInterrupted()).toEqual({ runs: [], workItems: [], resumed: [wi.id] });
+    await waitFor(resumed, wi.id, ["handed_off"]);
+    expect(resumed.runs.list({ workItemId: wi.id }).map((r) => r.agent)).not.toContain("triage");
+  });
+
+  it("stops a session's turn instead of picking it up: the person sends the next message", async () => {
+    const { kiln } = createTestKiln({ preview: false });
+    const wi = await kiln.workflow.create({ factory: "webapp", title: "Chat", body: "hi", source: { provider: "api" }, requester: "a@acme.test" });
+    kiln.store.put(C.workItems, { ...kiln.workflow.get(wi.id)!, state: "building", plan: { mode: "session", cursor: 0, stages: [{ id: "session", kind: "build", agent: "implement" }] }, session: { turns: 1, pending: [] } });
+    const { kiln: restarted } = createTestKiln({ preview: false, store: kiln.store });
+    expect(restarted.recoverInterrupted()).toEqual({ runs: [], workItems: [wi.id], resumed: [] });
+    expect(restarted.workflow.get(wi.id)).toMatchObject({ state: "blocked", blockedReason: expect.stringMatching(/restarted/) });
   });
 });
 

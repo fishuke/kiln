@@ -3,8 +3,8 @@ import { notFound } from "next/navigation";
 import type { Run, Score, WorkItemDetail } from "@kiln/sdk-ts";
 import { api, safe } from "@/lib/kiln";
 import { agentLabel, agentTree, collectArtifacts, runTranscript, workItemNode, workItemTranscript, type GateView } from "@/lib/run-detail";
-import { planView, type PlanLike } from "@/lib/run-plan";
-import { isOpenPr, runSource, runStatus, runTitle, workItemAgent, workItemStatus } from "@/lib/run-tree";
+import { parsePlan, planView } from "@/lib/run-plan";
+import { runSource, runStatus, runTitle, waitingActions, workItemAgent, workItemStatus } from "@/lib/run-tree";
 import type { RunDetailModel } from "./model";
 import { RunDetailView } from "./run-detail-view";
 
@@ -70,11 +70,10 @@ function specView(wi: WorkItemDetail): RunDetailModel["spec"] {
 }
 
 async function workItemModel(wi: WorkItemDetail, factories: { id: string; name: string }[]): Promise<RunDetailModel> {
-  const status = workItemStatus(wi.state, wi.pr);
+  const status = workItemStatus(wi.state, wi);
   const gates = wi.gates.map(gateView);
   const runs = wi.runs;
-  // The API returns the engine's plan on the work item; the SDK type does not name it.
-  const wiPlan = (wi as { plan?: PlanLike }).plan;
+  const wiPlan = parsePlan(wi);
   const root = workItemNode({ ...wi, plan: wiPlan }, runs);
   // A session's own agent works it; no foreman runs there.
   const agent = workItemAgent({ plan: wiPlan });
@@ -127,7 +126,7 @@ async function workItemModel(wi: WorkItemDetail, factories: { id: string; name: 
     triage: wi.triage,
     openGates: gates.filter((g) => g.state === "open"),
     plan,
-    workItem: { id: wi.id, state: wi.state, blockedReason: wi.blockedReason, branch: wi.branch, prUrl: wi.pr?.url, openPr: isOpenPr(wi.pr), previewUrl: wi.previewUrl },
+    workItem: { id: wi.id, state: wi.state, blockedReason: wi.blockedReason, branch: wi.branch, prUrl: wi.pr?.url, waiting: waitingActions(wi), previewUrl: wi.previewUrl },
     // Stop is for work in flight; a task that waits for a person is marked done or cancelled from the menu.
     runActions: { canStop: status === "running" || status === "blocked" || Boolean(liveRun), canPause: false, canResume: false, canReplay: false, canBenchmark: false },
     streamRunId: liveRun?.id,
@@ -152,7 +151,7 @@ async function runModel(run: RunWithLive, wi: WorkItemDetail | null, factories: 
     agentLabel: agentLabel(run.agent, fname),
     status,
     live: run.live || run.status === "running",
-    root: wi ? { id: wi.id, title: wi.title, agent: workItemAgent(wi as { plan?: PlanLike }), status: workItemStatus(wi.state, wi.pr) } : undefined,
+    root: wi ? { id: wi.id, title: wi.title, agent: workItemAgent({ plan: parsePlan(wi) }), status: workItemStatus(wi.state, wi) } : undefined,
     subagents: children.map((c) => ({ id: c.id, title: c.title, agent: c.agent, status: c.status })),
     transcript: runTranscript(events, { prompt: run.startState.prompt, promptFrom: wi ? "Foreman" : (run.createdBy ?? "Kiln"), startedAt: run.startedAt }),
     tree,

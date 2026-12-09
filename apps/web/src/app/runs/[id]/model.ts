@@ -33,8 +33,8 @@ export type RunDetailModel = {
   openGates: GateView[];
   /** A task's plan as a checklist with progress; only on work items that have a plan. */
   plan?: PlanView;
-  /** `openPr`: its pull request is still open, so "done" means it landed. */
-  workItem?: { id: string; state: string; blockedReason?: string; branch?: string; prUrl?: string; openPr?: boolean; previewUrl?: string };
+  /** `waiting`: what the task menu offers while the task waits for a person (see waitingActions). */
+  workItem?: { id: string; state: string; blockedReason?: string; branch?: string; prUrl?: string; waiting?: ("confirm_landed" | "mark_done" | "cancel")[]; previewUrl?: string };
   runActions: { canStop: boolean; canPause: boolean; canResume: boolean; canReplay: boolean; canBenchmark: boolean };
   /** Agent run id whose live SSE stream the page follows. */
   streamRunId?: string;

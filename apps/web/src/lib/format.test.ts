@@ -26,9 +26,9 @@ describe("format", () => {
   it("labels states and highlights the ones waiting on people", () => {
     expect(stateLabel("awaiting_spec")).toBe("Spec approval");
     // #56: "To merge" only with an open pull request.
-    expect(stateLabel("handed_off", { })).toBe("To merge");
+    expect(stateLabel("handed_off", { pr: { repo: "o/r", number: 7, url: "u" } })).toBe("To merge");
     expect(stateLabel("handed_off")).toBe("Answered");
-    expect(stateLabel("handed_off", { closedAt: "2026-12-09T10:00:00Z" })).toBe("Answered");
+    expect(stateLabel("handed_off", { pr: { ...{ repo: "o/r", number: 7, url: "u" }, closedAt: "2026-12-09T10:00:00Z" } })).toBe("Answered");
     expect(stateTone("handed_off")).toContain("amber");
     expect(stateTone("complete")).toContain("emerald");
   });

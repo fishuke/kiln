@@ -402,6 +402,10 @@ export class AutomationService {
       const wi = await this.k.workflow.onPullRequestMerged(d.repo, d.number, d.mergedBy as string | undefined);
       return wi ? [wi.id] : [];
     }
+    if (event.provider === "github" && event.event === "pull_request_reopened" && d.repo && d.number) {
+      const wi = await this.k.workflow.onPullRequestReopened(d.repo, d.number);
+      if (wi) return [wi.id];
+    }
     if (event.provider === "github" && event.event === "pull_request_closed" && d.repo && d.number) {
       const wi = await this.k.workflow.onPullRequestClosed(d.repo, d.number);
       if (wi) return [wi.id];
@@ -419,8 +423,8 @@ export class AutomationService {
       const wi = items.find((w) => hasPullRequest(w, String(d.repo), Number(d.number)));
       if (wi) {
         // A review on a session's pull request is the next message in the session (ADR-021).
-        if (this.k.workflow.isSession(wi)) await this.k.workflow.sessionMessage(wi.id, this.person("github", String(d.author ?? "reviewer")), `Pull request review: ${d.text ?? "changes requested"}`, "github");
-        else await this.k.workflow.onReviewSubmitted(d.repo, d.number, String(d.text ?? "changes requested"), String(d.author ?? "reviewer"));
+        if (this.k.workflow.isSession(wi)) await this.k.workflow.sessionMessage(wi.id, this.person("github", String(d.author ?? "reviewer")), `Pull request review: ${d.text ?? "changes requested"}`, "github", [], { review: true });
+        else await this.k.workflow.onReviewSubmitted(d.repo, d.number, String(d.text ?? "changes requested"), String(d.author ?? "reviewer"), undefined, "github");
         return [wi.id];
       }
     }

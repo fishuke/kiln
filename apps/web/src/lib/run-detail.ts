@@ -221,8 +221,8 @@ export function agentTree(input: RunLike[], workItemTitle?: string): AgentNode[]
   return runs.filter((r) => !r.parentRunId || !ids.has(r.parentRunId)).map(node);
 }
 
-export function workItemNode(wi: { id: string; title: string; state: string; createdAt: string; completedAt?: string; updatedAt: string; costUsd: number; pr?: PrLike; plan?: PlanLike }, runs: RunLike[]): AgentNode {
-  const status = workItemStatus(wi.state, wi.pr);
+export function workItemNode(wi: { id: string; title: string; state: string; createdAt: string; completedAt?: string; updatedAt: string; costUsd: number; pr?: PrLike; prs?: PrLike[]; plan?: PlanLike }, runs: RunLike[]): AgentNode {
+  const status = workItemStatus(wi.state, wi);
   return {
     id: wi.id,
     href: `/runs/${wi.id}`,

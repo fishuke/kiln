@@ -20,9 +20,12 @@ export const STATUS_LABEL: Record<RunStatus, string> = { running: "Running", awa
 /** A work item's pull request as the web sees it. */
 export type PrLike = { repo: string; number: number; url: string; mergedAt?: string; closedAt?: string };
 
-/** A pull request that is still open: something to merge. */
-export function isOpenPr(pr: Pick<PrLike, "mergedAt" | "closedAt"> | undefined): boolean {
-  return Boolean(pr && !pr.mergedAt && !pr.closedAt);
+/** A task's pull requests: every one of its change set, else its one pull request. */
+export type PrsLike = { pr?: PrLike; prs?: PrLike[] };
+
+/** The task's pull requests still open: what is left to merge. A change set merged in part still has some. */
+export function openPrs(wi: PrsLike | undefined): PrLike[] {
+  return (wi?.prs?.length ? wi.prs : wi?.pr ? [wi.pr] : []).filter((p) => !p.mergedAt && !p.closedAt);
 }
 
 export type ArtifactLike = { kind: string; name: string; url: string; key?: string; contentType?: string };
@@ -35,6 +38,7 @@ export type WorkItemLike = {
   source: { provider: string; url?: string };
   requester: string;
   pr?: PrLike;
+  prs?: PrLike[];
   previewUrl?: string;
   costUsd: number;
   createdAt: string;
@@ -101,22 +105,29 @@ export function canCancel(row: Pick<RunRow, "status">): boolean {
 const RUNNING_STATES = ["received", "triaging", "planning", "building", "reviewing"];
 const WAITING_STATES = ["awaiting_spec", "awaiting_preview", "blocked"];
 
-/** A task's status: handed off means "to merge" only while its pull request is open. */
-export function workItemStatus(state: string, pr?: Pick<PrLike, "mergedAt" | "closedAt">): RunStatus {
+/** A task's status: handed off means "to merge" only while a pull request of it is open. */
+export function workItemStatus(state: string, wi?: PrsLike): RunStatus {
   if (RUNNING_STATES.includes(state)) return "running";
   if (WAITING_STATES.includes(state)) return "blocked";
-  if (state === "handed_off") return isOpenPr(pr) ? "awaiting_merge" : "answered";
+  if (state === "handed_off") return openPrs(wi).length ? "awaiting_merge" : "answered";
   if (state === "failed") return "failed";
   if (state === "cancelled") return "cancelled";
   return "complete";
 }
 
 /** Why a task waits, next to its status. */
-export function workItemStatusNote(wi: Pick<WorkItemLike, "state" | "blockedReason" | "pr">): string | undefined {
+export function workItemStatusNote(wi: Pick<WorkItemLike, "state" | "blockedReason" | "pr" | "prs">): string | undefined {
   if (wi.blockedReason && wi.state === "blocked") return wi.blockedReason;
   if (wi.state !== "handed_off") return undefined;
-  if (wi.pr && isOpenPr(wi.pr)) return `Waiting for ${wi.pr.repo}#${wi.pr.number} to merge`;
+  const open = openPrs(wi);
+  if (open.length) return `Waiting for ${open.map((p) => `${p.repo}#${p.number}`).join(", ")} to merge`;
   return "Reply to continue, or mark it done";
+}
+
+/** What a person can do from the task menu while it waits for them: confirm the merge landed or mark it done, or cancel. */
+export function waitingActions(wi: { state: string } & PrsLike): ("confirm_landed" | "mark_done" | "cancel")[] {
+  if (wi.state !== "handed_off") return [];
+  return [openPrs(wi).length ? "confirm_landed" : "mark_done", "cancel"];
 }
 
 /** Who works a task: a session's own agent (no foreman runs in one), otherwise the foreman. */
@@ -297,7 +308,7 @@ export function buildRunRows(workItems: WorkItemLike[], runs: RunLike[]): RunRow
       id: wi.id,
       href: `/runs/${wi.id}`,
       title: wi.title,
-      status: workItemStatus(wi.state, wi.pr),
+      status: workItemStatus(wi.state, wi),
       ...(workItemStatusNote(wi) ? { statusNote: workItemStatusNote(wi) } : {}),
       ...(plan ? { progress: `${plan.current ? `${plan.current} · ` : ""}${plan.done}/${plan.total}` } : {}),
       factory: wi.factory,

@@ -98,7 +98,7 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
                 <Link href={`/runs/${w.id}`} className="flex items-center gap-3 px-4 py-2.5 text-sm hover:bg-muted/50">
                   <span className="truncate">{w.title}</span>
                   <span className="ml-auto text-xs text-muted-foreground">{w.factory}</span>
-                  <StateBadge state={w.state} pr={w.pr} />
+                  <StateBadge state={w.state} prs={w} />
                 </Link>
               </li>
             ))}

@@ -1551,6 +1551,12 @@ export class Workflow {
   private async handoff(wi: Item, summary?: string): Promise<StepResult> {
     if (wi.state === "handed_off") return "wait";
     if (!wi.pr) return this.finishWithoutChanges(wi, this.lastSummary(wi));
+    // A pull request closed while the work ran: there is nothing to merge until it is reopened.
+    if (this.closedPrs(wi).length) {
+      this.save(wi);
+      this.parkClosed(wi.id);
+      return "wait";
+    }
     const repo = this.repoOf(wi);
     await this.forgeOf(repo).addLabels(repo, wi.pr.number, [`factory:${this.resolved(wi).factory.alias ?? wi.factory}`]);
     this.move(wi, "handed_off", "pull request ready for a human merge");
@@ -1629,17 +1635,20 @@ export class Workflow {
     const now = this.get(wi.id)!;
     if (now.state !== "building") return "done";
     this.move(now, "handed_off", stopped ? "turn stopped" : "turn finished");
+    // Its pull request was closed during the turn: the session needs a person, not a merge.
+    if (this.closedPrs(now).length) this.parkClosed(now.id);
     return (this.get(wi.id) as Item).session?.pending.length ? "continue" : "done";
   }
 
   /** A person's message in a session: fed into the running turn, or the next turn's request. */
-  async sessionMessage(id: string, by: string, text: string, via = "web", attachments: Attachment[] = []) {
+  /** `review`: a pull request review, acted on even from someone the factory does not take follow-ups from. */
+  async sessionMessage(id: string, by: string, text: string, via = "web", attachments: Attachment[] = [], opts: { review?: boolean } = {}) {
     const wi = this.get(id) as Item | undefined;
     if (!wi || !this.isSession(wi) || !isActive(wi.state)) return;
     this.addMessage(id, by, text, attachments);
     // The agent reads the files from the conversation; the turn names them.
     if (attachments.length) text = `${text}\n(attached ${attachments.map((a) => a.name).join(", ")})`;
-    if (!this.k.runs.mayFollowUpTask(wi, by)) {
+    if (!opts.review && !this.k.runs.mayFollowUpTask(wi, by)) {
       this.k.audit(by, "work_item.followup_declined", id, { via });
       return;
     }
@@ -1847,19 +1856,56 @@ export class Workflow {
     const prev = prFor(wi, repo);
     if (!prev || prev.mergedAt || prev.closedAt) return wi;
     upsertPr(wi, { ...prev, closedAt: this.k.clock.now().toISOString() });
-    const set = (wi.prs ?? []).length > 1;
-    const reason = set
-      ? `${repo}#${number} was closed without merging; the change set cannot ship as a whole`
-      : `${repo}#${number} was closed without merging. Reopen it and retry, send a message to continue, or cancel the task.`;
     this.say(wi, "kiln", "system", `${repo}#${number} was closed without merging. Reopen it, or tell me how to continue.`);
     this.save(wi);
     for (const g of this.k.gates.list({ workItemId: wi.id, state: "open" })) if (g.kind === "merge") this.k.store.put(C.gates, { ...g, state: "expired", decidedBy: "forge:closed" });
-    if (wi.state === "blocked") this.update(wi.id, (w) => {
-      w.blockedReason = reason;
-    });
-    else this.park(wi.id, reason);
+    // Work in flight (a turn, a revision) finishes first: hand-off parks it then (see handoff and sessionTurn).
+    if (wi.state === "handed_off" || wi.state === "blocked") this.parkClosed(wi.id);
     await this.k.notify(wi, `${repo}#${number} was closed; "${wi.title}" needs a person.`);
     return this.get(wi.id);
+  }
+
+  /** A pull request closed without merging is reopened: it is open again, and a task parked for it waits for its merge again. */
+  async onPullRequestReopened(repo: string, number: number) {
+    const wi = this.byPullRequest(repo, number) as Item | undefined;
+    const prev = wi && prFor(wi, repo);
+    if (!wi || !isActive(wi.state) || !prev?.closedAt) return wi;
+    upsertPr(wi, { ...prev, closedAt: undefined });
+    this.say(wi, "kiln", "system", `${repo}#${number} was reopened.`);
+    this.save(wi);
+    if (wi.state !== "blocked" || !wi.blockedReason?.includes("closed without merging")) return this.get(wi.id);
+    if (this.closedPrs(wi).length) {
+      this.parkClosed(wi.id);
+      return this.get(wi.id);
+    }
+    const fresh = this.get(wi.id) as Item;
+    fresh.blockedReason = undefined;
+    this.move(fresh, "handed_off", `${repo}#${number} reopened`);
+    // The merge gate the close expired opens again (a session has none).
+    const expired = this.k.gates.list({ workItemId: wi.id }).some((g) => g.kind === "merge" && g.decidedBy === "forge:closed");
+    if (expired && fresh.pr) await this.k.gates.open({ workItem: fresh, kind: "merge", name: "merge", title: `Review "${fresh.title}"`, question: `Review the changes, then merge ${fresh.pr.url}.`, evidence: [{ label: "Pull request", url: fresh.pr.url }] });
+    return this.get(wi.id);
+  }
+
+  /** Pull requests of the task closed without merging. */
+  private closedPrs(wi: WorkItem) {
+    return (wi.prs ?? (wi.pr ? [wi.pr] : [])).filter((p) => p.closedAt && !p.mergedAt);
+  }
+
+  /** Park a task whose pull request was closed without merging: nothing is left to merge, so it needs a person. */
+  private parkClosed(id: string) {
+    const wi = this.get(id);
+    const closed = wi ? this.closedPrs(wi) : [];
+    if (!wi || !closed.length) return;
+    const names = closed.map((p) => `${p.repo}#${p.number}`).join(", ");
+    const reason =
+      (wi.prs ?? []).length > 1
+        ? `${names} was closed without merging; the change set cannot ship as a whole. Reopen it, send a message to continue, or cancel the task.`
+        : `${names} was closed without merging. Reopen it, send a message to continue, or cancel the task.`;
+    if (wi.state === "blocked") this.update(id, (w) => {
+      w.blockedReason = reason;
+    });
+    else this.park(id, reason);
   }
 
   /** What a spec retry can run on: the spec agent, its harness and configured model, the factory's routers and the model that wrote the spec. */
@@ -1927,23 +1973,21 @@ export class Workflow {
   }
 
   /** New review comments on a handed-off PR send the work back to implementation. */
-  async onReviewSubmitted(repo: string, number: number, text: string, by: string, body = text) {
+  async onReviewSubmitted(repo: string, number: number, text: string, by: string, body = text, via = "kiln") {
     const wi = this.byPullRequest(repo, number);
     if (!wi || !isActive(wi.state)) return;
     const key = `${by}:${body.trim()}`;
     if (wi.handledReviews?.includes(key)) return;
+    this.update(wi.id, (w) => {
+      w.handledReviews = [...(w.handledReviews ?? []), key].slice(-50);
+      if (w.pr && !w.pr.firstReviewAt) w.pr.firstReviewAt = this.k.clock.now().toISOString();
+    });
+    // A review on a session's pull request is its next message; a review is acted on whoever may send follow-ups.
     if (this.isSession(wi)) {
-      this.update(wi.id, (w) => {
-        w.handledReviews = [...(w.handledReviews ?? []), key].slice(-50);
-      });
-      await this.sessionMessage(wi.id, by, `Pull request review: ${text}`, "kiln");
+      await this.sessionMessage(wi.id, by, `Pull request review: ${text}`, via, [], { review: true });
       return;
     }
     this.addMessage(wi.id, by, text);
-    const fresh = this.get(wi.id)!;
-    fresh.handledReviews = [...(fresh.handledReviews ?? []), key].slice(-50);
-    if (fresh.pr && !fresh.pr.firstReviewAt) fresh.pr.firstReviewAt = this.k.clock.now().toISOString();
-    this.save(fresh);
     await this.revise(wi.id, by, text);
   }
 

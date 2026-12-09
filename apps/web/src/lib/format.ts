@@ -1,3 +1,5 @@
+import { openPrs, type PrsLike } from "./run-tree";
+
 export function timeAgo(iso: string | undefined, now = Date.now()): string {
   if (!iso) return "—";
   const s = Math.max(0, Math.round((now - new Date(iso).getTime()) / 1000));
@@ -52,9 +54,9 @@ const LABELS: Record<string, string> = {
   failed: "Failed",
 };
 
-/** A state's label. Handed off is "To merge" only with an open pull request; without one the work was answered. */
-export function stateLabel(state: string, pr?: { mergedAt?: string; closedAt?: string }): string {
-  if (state === "handed_off" && (!pr || pr.mergedAt || pr.closedAt)) return "Answered";
+/** A state's label. Handed off is "To merge" only while a pull request is open; without one the work was answered. */
+export function stateLabel(state: string, wi?: PrsLike): string {
+  if (state === "handed_off" && !openPrs(wi).length) return "Answered";
   return LABELS[state] ?? state;
 }
 

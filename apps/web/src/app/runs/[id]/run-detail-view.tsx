@@ -399,13 +399,19 @@ function RunActionsMenu({
                 <Undo2 className="text-muted-foreground" />
                 Hand back to the factory
               </DropdownMenuItem>
-              {wi.state === "handed_off" && (
-                <DropdownMenuItem className="h-9 px-2" onClick={() => act(() => confirmLanded(wi.id), wi.openPr ? "Marked as landed" : "Marked as done")}>
+              {wi.waiting?.includes("confirm_landed") && (
+                <DropdownMenuItem className="h-9 px-2" onClick={() => act(() => confirmLanded(wi.id), "Marked as landed")}>
                   <Award className="text-muted-foreground" />
-                  {wi.openPr ? "Confirm it landed" : "Mark done"}
+                  Confirm it landed
                 </DropdownMenuItem>
               )}
-              {wi.state === "handed_off" && (
+              {wi.waiting?.includes("mark_done") && (
+                <DropdownMenuItem className="h-9 px-2" onClick={() => act(() => confirmLanded(wi.id), "Marked as done")}>
+                  <Award className="text-muted-foreground" />
+                  Mark done
+                </DropdownMenuItem>
+              )}
+              {wi.waiting?.includes("cancel") && (
                 <DropdownMenuItem className="h-9 px-2" onClick={() => act(() => stopRun({ id: wi.id, isWorkItem: true }), "Task cancelled")}>
                   <Square className="text-muted-foreground" />
                   Cancel task

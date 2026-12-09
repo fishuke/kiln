@@ -22,8 +22,9 @@ export const CI_SETTLE_MS = 15 * 60_000;
  * Conclusions that wake the agent. `cancelled` is left out on purpose, as Atlas did: a check is usually cancelled
  * because a newer push superseded it or a person stopped it, and that is not a failure for the agent to fix.
  */
-const FAILED = new Set(["failure", "timed_out", "action_required", "startup_failure", "error"]);
-const RUNNING = new Set(["queued", "in_progress", "pending", "waiting", "requested", "expected"]);
+const FAILED = new Set(["failure", "timed_out", "startup_failure", "error"]);
+/** Not finished yet. `action_required` on GitHub usually waits for a person to approve the run: not the agent's to fix. */
+const RUNNING = new Set(["queued", "in_progress", "pending", "waiting", "requested", "expected", "action_required"]);
 
 type Journal = {
   id: string;
@@ -40,6 +41,8 @@ export type FollowThroughOutcome = { pr: string; outcome: "ci_failed" | "conflic
 
 export class SessionFollowThrough {
   private readonly last = new Map<string, number>();
+  /** The last error per session, so a lasting forge outage is audited once, not every minute. */
+  private readonly lastError = new Map<string, string>();
 
   constructor(private readonly k: Kiln) {}
 
@@ -50,7 +53,14 @@ export class SessionFollowThrough {
       if (!this.k.workflow.isSession(wi) || !(wi.prs ?? []).length || !(wi.state === "handed_off" || this.merging(wi, now))) continue;
       if (now - (this.last.get(wi.id) ?? 0) < FOLLOW_THROUGH_EVERY_MS) continue;
       this.last.set(wi.id, now);
-      await this.check(wi).catch((err) => this.k.audit("kiln", "session.follow_through_failed", wi.id, { error: err instanceof Error ? err.message : String(err) }));
+      try {
+        await this.check(wi);
+        this.lastError.delete(wi.id);
+      } catch (err) {
+        const error = err instanceof Error ? err.message : String(err);
+        if (this.lastError.get(wi.id) !== error) this.k.audit("kiln", "session.follow_through_failed", wi.id, { error });
+        this.lastError.set(wi.id, error);
+      }
     }
   }
 
@@ -150,9 +160,10 @@ export class SessionFollowThrough {
     const what = kind === "conflict" ? `has merge conflicts with ${pr.base}` : `is behind ${pr.base}, which must be up to date before it can merge`;
     if ((journal.attempts[prKey] ?? 0) >= FOLLOW_THROUGH_ATTEMPTS) {
       if (journal.gaveUp.includes(prKey)) return undefined;
+      // Recorded after the person was told: if telling them fails, the next check tries again.
+      await this.k.notify(wi, `${pr.url} still ${what} after ${FOLLOW_THROUGH_ATTEMPTS} automatic attempts. It needs a person.`);
       journal.gaveUp.push(prKey);
       this.k.store.put(C.followThrough, journal);
-      await this.k.notify(wi, `${pr.url} still ${what} after ${FOLLOW_THROUGH_ATTEMPTS} automatic attempts. It needs a person.`);
       return "attempts_exhausted";
     }
     const sent = await this.k.workflow.sessionNotice(wi.id, mergePrompt(pr, kind), `${pr.repo}#${pr.number} ${what}. Bringing ${pr.base} in.`);
@@ -179,9 +190,9 @@ export class SessionFollowThrough {
     const prKey = `ci:${pr.repo}#${pr.number}`;
     if ((journal.attempts[prKey] ?? 0) >= FOLLOW_THROUGH_ATTEMPTS) {
       if (journal.gaveUp.includes(prKey)) return undefined;
+      await this.k.notify(wi, `CI still fails on ${pr.url} after ${FOLLOW_THROUGH_ATTEMPTS} automatic fix attempts (${names(failed)}). It needs a person.`);
       journal.gaveUp.push(prKey);
       this.k.store.put(C.followThrough, journal);
-      await this.k.notify(wi, `CI still fails on ${pr.url} after ${FOLLOW_THROUGH_ATTEMPTS} automatic fix attempts (${names(failed)}). It needs a person.`);
       return "attempts_exhausted";
     }
     const sent = await this.k.workflow.sessionNotice(wi.id, ciFailurePrompt(pr, failed), `CI failed on ${pr.repo}#${pr.number} (${names(failed)}). Fixing it.`);

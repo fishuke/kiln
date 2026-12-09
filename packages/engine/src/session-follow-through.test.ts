@@ -85,6 +85,29 @@ describe("session follow-through: CI", () => {
     expect(await kiln.followThrough.check(wi)).toEqual([]);
   });
 
+  it("does not spend an attempt on a check waiting for a person's approval", async () => {
+    const { kiln, forge, wi, head } = await session();
+    forge.setChecks(repo, await head(), { status: "pending", runs: [{ name: "deploy", conclusion: "action_required" }] });
+    expect(await kiln.followThrough.check(wi)).toEqual([]);
+  });
+
+  it("tells the person again when telling them the attempts ran out failed", async () => {
+    const { kiln, forge, wi, head, turn } = await session();
+    for (let n = 1; n <= FOLLOW_THROUGH_ATTEMPTS; n++) {
+      forge.setChecks(repo, await head(), failing);
+      await kiln.followThrough.check(kiln.workflow.get(wi.id)!);
+      await turn(n + 1);
+    }
+    forge.setChecks(repo, await head(), failing);
+    const notify = kiln.notify.bind(kiln);
+    kiln.notify = async () => {
+      throw new Error("chat is down");
+    };
+    await expect(kiln.followThrough.check(kiln.workflow.get(wi.id)!)).rejects.toThrow("chat is down");
+    kiln.notify = notify;
+    expect(await kiln.followThrough.check(kiln.workflow.get(wi.id)!)).toEqual([{ pr: "acme/web#1", outcome: "attempts_exhausted" }]);
+  });
+
   it("leaves a merged pull request alone", async () => {
     const { kiln, forge, wi, head } = await session();
     forge.setChecks(repo, await head(), failing);
@@ -207,6 +230,18 @@ describe("session follow-through: robustness", () => {
     await expect(kiln.followThrough.check(done)).rejects.toThrow("store is busy");
     kiln.workflow.create = create;
     expect(await kiln.followThrough.check(done)).toEqual([{ pr: "acme/web#1", outcome: "post_merge_failed" }]);
+  });
+
+  it("audits a lasting forge error once, not every minute", async () => {
+    const { kiln, clock, forge } = await session();
+    forge.getPullRequest = async () => {
+      throw new Error("GitHub returned 502");
+    };
+    for (let i = 0; i < 3; i++) {
+      await kiln.followThrough.tick();
+      clock.advance(60_000);
+    }
+    expect(kiln.auditLog().filter((a) => a.action === "session.follow_through_failed")).toHaveLength(1);
   });
 
   it("ignores, and audits, a repository the factory does not have", async () => {

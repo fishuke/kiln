@@ -1641,7 +1641,7 @@ export class Workflow {
   }
 
   /** A person's message in a session: fed into the running turn, or the next turn's request. */
-  /** `review`: a pull request review, acted on even from someone the factory does not take follow-ups from. */
+  /** `review`: a review made in Kiln's review page, acted on even from someone the factory does not take follow-ups from. */
   async sessionMessage(id: string, by: string, text: string, via = "web", attachments: Attachment[] = [], opts: { review?: boolean } = {}) {
     const wi = this.get(id) as Item | undefined;
     if (!wi || !this.isSession(wi) || !isActive(wi.state)) return;
@@ -1984,9 +1984,10 @@ export class Workflow {
       w.handledReviews = [...(w.handledReviews ?? []), key].slice(-50);
       if (w.pr && !w.pr.firstReviewAt) w.pr.firstReviewAt = this.k.clock.now().toISOString();
     });
-    // A review on a session's pull request is its next message; a review is acted on whoever may send follow-ups.
+    // A review on a session's pull request is its next message. One made in Kiln is acted on, as for any task; one from the
+    // forge (where anyone may comment) passes the factory's follow-up permission like any message.
     if (this.isSession(wi)) {
-      await this.sessionMessage(wi.id, by, `Pull request review: ${text}`, via, [], { review: true });
+      await this.sessionMessage(wi.id, by, `Pull request review: ${text}`, via, [], { review: via === "kiln" });
       return;
     }
     this.addMessage(wi.id, by, text);

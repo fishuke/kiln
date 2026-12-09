@@ -20,6 +20,7 @@ export type ReviewModel = {
   title: string;
   state: string;
   pr?: { repo: string; number: number; url: string; additions?: number; deletions?: number; changedFiles?: number; mergedAt?: string; closedAt?: string };
+  prs?: { repo: string; number: number; url: string; mergedAt?: string; closedAt?: string }[];
   wrong?: string;
   proof: Proof;
   checks: CheckLine[];
@@ -53,6 +54,8 @@ export type ReviewWorkItemLike = {
   createdAt: string;
   updatedAt?: string;
   pr?: ReviewModel["pr"];
+  /** Every pull request of a change set, when it has several. */
+  prs?: { repo: string; number: number; url: string; mergedAt?: string; closedAt?: string }[];
   triage?: { summary?: string };
   review?: { verdict: string; findings: string[] };
   runs: ReviewRunLike[];
@@ -132,6 +135,7 @@ export function buildReviewModel(wi: ReviewWorkItemLike): ReviewModel {
     title: wi.title,
     state: wi.state,
     pr: wi.pr,
+    ...(wi.prs?.length ? { prs: wi.prs } : {}),
     wrong: wi.triage?.summary,
     proof,
     checks,

@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { planView, type PlanLike, type TaskLike } from "./run-plan";
 
 /**
@@ -22,6 +23,16 @@ export type PrLike = { repo: string; number: number; url: string; mergedAt?: str
 
 /** A task's pull requests: every one of its change set, else its one pull request. */
 export type PrsLike = { pr?: PrLike; prs?: PrLike[] };
+
+const PrSchema = z.object({ repo: z.string(), number: z.number(), url: z.string(), mergedAt: z.string().optional(), closedAt: z.string().optional() }).loose();
+
+/** A task's pull requests from the API, checked: a malformed entry is left out. */
+export function parsePrs(wi: unknown): PrsLike {
+  const w = (wi ?? {}) as { pr?: unknown; prs?: unknown };
+  const pr = PrSchema.safeParse(w.pr);
+  const prs = Array.isArray(w.prs) ? w.prs.flatMap((p) => { const r = PrSchema.safeParse(p); return r.success ? [r.data] : []; }) : [];
+  return { ...(pr.success ? { pr: pr.data } : {}), ...(prs.length ? { prs } : {}) };
+}
 
 /** The task's pull requests still open: what is left to merge. A change set merged in part still has some. */
 export function openPrs(wi: PrsLike | undefined): PrLike[] {
@@ -299,6 +310,8 @@ export function buildRunRows(workItems: WorkItemLike[], runs: RunLike[]): RunRow
     const own = byWorkItem.get(wi.id) ?? [];
     const children = foldAttempts(own.map((r) => runRow(r, wi, byParent)), own);
     const plan = planView({ state: wi.state, plan: wi.plan, runs: own, tasks: wi.tasks });
+    const prs = parsePrs(wi);
+    const note = workItemStatusNote({ state: wi.state, blockedReason: wi.blockedReason, ...prs });
     const media = { images: 0, videos: 0 };
     for (const c of flatten(children)) {
       media.images += c.images;
@@ -308,8 +321,8 @@ export function buildRunRows(workItems: WorkItemLike[], runs: RunLike[]): RunRow
       id: wi.id,
       href: `/runs/${wi.id}`,
       title: wi.title,
-      status: workItemStatus(wi.state, wi),
-      ...(workItemStatusNote(wi) ? { statusNote: workItemStatusNote(wi) } : {}),
+      status: workItemStatus(wi.state, prs),
+      ...(note ? { statusNote: note } : {}),
       ...(plan ? { progress: `${plan.current ? `${plan.current} · ` : ""}${plan.done}/${plan.total}` } : {}),
       factory: wi.factory,
       agent: workItemAgent(wi),

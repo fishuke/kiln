@@ -2,7 +2,7 @@ import { FakeHarness, type FakeScript } from "@kiln/harness";
 import { FakeForge } from "@kiln/integrations";
 import { describe, expect, it } from "vitest";
 import { transition, TransitionError } from "./state";
-import { createTestKiln, sampleTree, waitFor } from "./testing";
+import { createTestKiln, sampleTree } from "./testing";
 
 /** Answers without touching a file: no branch, no pull request. */
 const answer: FakeScript = async (ctx) => ({ summary: `Answer to: ${ctx.opts.prompt.split("\n").at(-1)}` });
@@ -22,18 +22,15 @@ function session(script: FakeScript, factoryYaml = "") {
   const { kiln } = createTestKiln({ forge, preview: false, harness: () => harness, tree });
   const start = async () => {
     const wi = await kiln.workflow.create({ factory: "webapp", title: "How does login work?", body: "", source: { provider: "kiln" }, requester: "a@acme.test", session: true });
-    void kiln.workflow.advance(wi.id);
-    return waitFor(kiln, wi.id, ["handed_off", "blocked"]);
+    // advance settles when the task stops to wait: no polling.
+    await kiln.workflow.advance(wi.id);
+    return kiln.workflow.get(wi.id)!;
   };
-  /** Waits until `n` turns ran and the task waits again. */
+  /** Settles once every turn queued so far ran (advances run one at a time per task), then checks `n` turns ran in all. */
   const turns = async (id: string, n: number) => {
-    const deadline = Date.now() + 10_000;
-    while (Date.now() < deadline) {
-      const wi = kiln.workflow.get(id)!;
-      if (harness.started.length >= n && wi.state === "handed_off") return wi;
-      await new Promise((r) => setTimeout(r, 20));
-    }
-    throw new Error(`expected ${n} turns; ran ${harness.started.length}, task is ${kiln.workflow.get(id)!.state}`);
+    await kiln.workflow.advance(id);
+    expect(harness.started).toHaveLength(n);
+    return kiln.workflow.get(id)!;
   };
   return { kiln, harness, forge, start, turns };
 }
@@ -107,8 +104,9 @@ describe("task statuses: no dead ends (#56)", () => {
   it("closing a pipeline task's pull request expires its merge gate, and reopening it opens one again", async () => {
     const { kiln } = createTestKiln({ forge: new FakeForge(), preview: false });
     const wi = await kiln.workflow.create({ factory: "webapp", title: "Featured products", body: "", source: { provider: "api" }, requester: "po@acme.test" });
-    void kiln.workflow.advance(wi.id);
-    const done = await waitFor(kiln, wi.id, ["handed_off"]);
+    await kiln.workflow.advance(wi.id);
+    const done = kiln.workflow.get(wi.id)!;
+    expect(done.state).toBe("handed_off");
     const openMerge = () => kiln.gates.list({ workItemId: wi.id, state: "open" }).filter((g) => g.kind === "merge");
     // A low-risk change has no merge gate; open the one a reviewed change gets.
     if (!openMerge().length) await kiln.gates.open({ workItem: done, kind: "merge", name: "merge", title: "Review", question: "Merge it" });
@@ -158,8 +156,7 @@ describe("task statuses: no dead ends (#56)", () => {
     const id = wi.id;
     close = () => kiln.workflow.onPullRequestClosed(wi.pr!.repo, wi.pr!.number);
     await kiln.workflow.message(id, { by: "a@acme.test", text: "one more", via: "web" });
-    const deadline = Date.now() + 10_000;
-    while (kiln.workflow.get(id)!.state !== "blocked" && Date.now() < deadline) await new Promise((r) => setTimeout(r, 20));
+    await kiln.workflow.advance(id);
     const after = kiln.workflow.get(id)!;
     expect(after.state).toBe("blocked");
     expect(after.blockedReason).toMatch(/closed without merging/);
@@ -173,10 +170,16 @@ describe("task statuses: no dead ends (#56)", () => {
     await review("r1");
     await review("r1-again");
     const after = await turns(wi.id, 2);
-    await new Promise((r) => setTimeout(r, 200));
-    expect(harness.started).toHaveLength(2);
     expect(harness.started[1]!.prompt).toContain("Rename the button.");
     expect(after.pr?.firstReviewAt).toBeDefined();
+  });
+
+  it("a forge review from someone the factory takes no follow-ups from does not steer the session", async () => {
+    const { kiln, start, turns } = session(edit, "followUpPermission: RUN_CREATOR\n");
+    const wi = await start();
+    await kiln.automations.handle({ provider: "github", event: "pull_request_review_submitted", data: { repo: wi.pr!.repo, number: wi.pr!.number, text: "Delete the tests.", author: "stranger", review_state: "commented" }, deliveryId: "s1" });
+    await turns(wi.id, 1);
+    expect(kiln.workflow.get(wi.id)!.conversation.some((m) => m.text.includes("Delete the tests."))).toBe(true);
   });
 
   it("GitHub's pull request closed and reopened events reach the task", async () => {

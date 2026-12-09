@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildRunRows, canCancel, DEFAULT_STATUSES, runSource, runTitle, filterRows, longDuration, mediaChipLabel, parseRunFilters, presetRange, relativeTime, runFiltersToQuery, shortDuration, sourceLabel, STATUS_LABEL, stepCount, waitingActions, workItemAgent, workItemStatus, workItemStatusNote, type RunLike, type WorkItemLike } from "./run-tree";
+import { buildRunRows, canCancel, DEFAULT_STATUSES, runSource, runTitle, filterRows, longDuration, mediaChipLabel, parseRunFilters, presetRange, relativeTime, runFiltersToQuery, shortDuration, sourceLabel, STATUS_LABEL, stepCount, parsePrs, waitingActions, workItemAgent, workItemStatus, workItemStatusNote, type RunLike, type WorkItemLike } from "./run-tree";
 import { stateLabel } from "./format";
 import { parsePlan } from "./run-plan";
 
@@ -84,6 +84,13 @@ describe("buildRunRows", () => {
     expect(waitingActions({ state: "handed_off" })).toEqual(["mark_done", "cancel"]);
     expect(waitingActions({ state: "handed_off", pr: { repo: "o/r", number: 7, url: "u" } })).toEqual(["confirm_landed", "cancel"]);
     expect(waitingActions({ state: "building", pr: { repo: "o/r", number: 7, url: "u" } })).toEqual([]);
+  });
+
+  it("reads a task's pull requests from the API with a schema", () => {
+    const merged = { repo: "o/api", number: 1, url: "u1", mergedAt: "2026-12-09T10:00:00Z" };
+    expect(parsePrs({ pr: merged, prs: [merged, { repo: "o/web", number: "2" }] })).toEqual({ pr: merged, prs: [merged] });
+    expect(parsePrs({ pr: { repo: 1 } })).toEqual({});
+    expect(parsePrs(undefined)).toEqual({});
   });
 
   it("reads the plan from the API with a schema", () => {

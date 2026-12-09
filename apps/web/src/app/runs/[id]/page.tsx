@@ -4,7 +4,7 @@ import type { Run, Score, WorkItemDetail } from "@kiln/sdk-ts";
 import { api, safe } from "@/lib/kiln";
 import { agentLabel, agentTree, collectArtifacts, runTranscript, workItemNode, workItemTranscript, type GateView } from "@/lib/run-detail";
 import { parsePlan, planView } from "@/lib/run-plan";
-import { runSource, runStatus, runTitle, waitingActions, workItemAgent, workItemStatus } from "@/lib/run-tree";
+import { parsePrs, runSource, runStatus, runTitle, waitingActions, workItemAgent, workItemStatus } from "@/lib/run-tree";
 import type { RunDetailModel } from "./model";
 import { RunDetailView } from "./run-detail-view";
 
@@ -70,11 +70,12 @@ function specView(wi: WorkItemDetail): RunDetailModel["spec"] {
 }
 
 async function workItemModel(wi: WorkItemDetail, factories: { id: string; name: string }[]): Promise<RunDetailModel> {
-  const status = workItemStatus(wi.state, wi);
+  const prs = parsePrs(wi);
+  const status = workItemStatus(wi.state, prs);
   const gates = wi.gates.map(gateView);
   const runs = wi.runs;
   const wiPlan = parsePlan(wi);
-  const root = workItemNode({ ...wi, plan: wiPlan }, runs);
+  const root = workItemNode({ ...wi, ...prs, plan: wiPlan }, runs);
   // A session's own agent works it; no foreman runs there.
   const agent = workItemAgent({ plan: wiPlan });
   const liveRun = runs.find((r) => r.status === "running");
@@ -126,7 +127,7 @@ async function workItemModel(wi: WorkItemDetail, factories: { id: string; name: 
     triage: wi.triage,
     openGates: gates.filter((g) => g.state === "open"),
     plan,
-    workItem: { id: wi.id, state: wi.state, blockedReason: wi.blockedReason, branch: wi.branch, prUrl: wi.pr?.url, waiting: waitingActions(wi), previewUrl: wi.previewUrl },
+    workItem: { id: wi.id, state: wi.state, blockedReason: wi.blockedReason, branch: wi.branch, prUrl: wi.pr?.url, waiting: waitingActions({ state: wi.state, ...prs }), previewUrl: wi.previewUrl },
     // Stop is for work in flight; a task that waits for a person is marked done or cancelled from the menu.
     runActions: { canStop: status === "running" || status === "blocked" || Boolean(liveRun), canPause: false, canResume: false, canReplay: false, canBenchmark: false },
     streamRunId: liveRun?.id,
@@ -151,7 +152,7 @@ async function runModel(run: RunWithLive, wi: WorkItemDetail | null, factories: 
     agentLabel: agentLabel(run.agent, fname),
     status,
     live: run.live || run.status === "running",
-    root: wi ? { id: wi.id, title: wi.title, agent: workItemAgent({ plan: parsePlan(wi) }), status: workItemStatus(wi.state, wi) } : undefined,
+    root: wi ? { id: wi.id, title: wi.title, agent: workItemAgent({ plan: parsePlan(wi) }), status: workItemStatus(wi.state, parsePrs(wi)) } : undefined,
     subagents: children.map((c) => ({ id: c.id, title: c.title, agent: c.agent, status: c.status })),
     transcript: runTranscript(events, { prompt: run.startState.prompt, promptFrom: wi ? "Foreman" : (run.createdBy ?? "Kiln"), startedAt: run.startedAt }),
     tree,

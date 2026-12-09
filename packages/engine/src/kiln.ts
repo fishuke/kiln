@@ -533,7 +533,8 @@ export class Kiln {
     this.workers.tick();
     for (const f of this.defs.list()) if (f.migration) await this.editor.completeMigration(f.id).catch(() => false);
     await this.notifications.tick();
-    await this.followThrough.tick();
+    // Reads GitHub for every live session: in the background, so a slow forge does not hold up the rest of the tick.
+    void this.followThrough.tick().catch((err) => this.audit("kiln", "session.follow_through_failed", "tick", { error: err instanceof Error ? err.message : String(err) }));
     for (const wi of this.workflow.list()) {
       if (wi.blockedReason === "waiting for CI" && wi.state === "building") await this.workflow.advance(wi.id);
       else if (wi.retryAt && wi.retryAt <= this.clock.now().toISOString() && isActive(wi.state) && wi.state !== "blocked") await this.workflow.advance(wi.id);

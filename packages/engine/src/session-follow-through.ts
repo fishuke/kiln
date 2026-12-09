@@ -15,6 +15,8 @@ export const FOLLOW_THROUGH_ATTEMPTS = 3;
 export const FOLLOW_THROUGH_EVERY_MS = 60_000;
 /** How long after a merge the base branch's checks on the merge commit are watched (Atlas's post-merge monitor). */
 export const POST_MERGE_WATCH_MS = 45 * 60_000;
+/** Passing checks on a merge commit end the watch only this long after the merge, so a slower CI can still report. */
+export const POST_MERGE_GRACE_MS = 5 * 60_000;
 /** A failure is reported while other checks still run only after this long, so a stuck check cannot hold it back. */
 export const CI_SETTLE_MS = 15 * 60_000;
 
@@ -46,8 +48,20 @@ export class SessionFollowThrough {
 
   constructor(private readonly k: Kiln) {}
 
-  /** Every live session waiting for its next message, at most once a minute each. */
+  private ticking = false;
+
+  /** Every live session waiting for its next message, at most once a minute each. A pass still running is not doubled. */
   async tick() {
+    if (this.ticking) return;
+    this.ticking = true;
+    try {
+      await this.pass();
+    } finally {
+      this.ticking = false;
+    }
+  }
+
+  private async pass() {
     const now = this.k.clock.now().getTime();
     for (const wi of this.k.workflow.list()) {
       if (!this.k.workflow.isSession(wi) || !(wi.prs ?? []).length || !(wi.state === "handed_off" || this.merging(wi, now))) continue;
@@ -77,7 +91,7 @@ export class SessionFollowThrough {
     for (const ref of wi.prs ?? []) {
       if (ref.mergedAt) {
         const repo = repos.find((r) => `${r.owner}/${r.name}`.toLowerCase() === ref.repo.toLowerCase());
-        const result = repo ? await this.postMerge(wi, journal, repo, ref.number) : undefined;
+        const result = repo ? await this.postMerge(wi, journal, repo, ref.number, Date.parse(ref.mergedAt)) : undefined;
         if (result) out.push({ pr: `${ref.repo}#${ref.number}`, outcome: result });
         continue;
       }
@@ -99,9 +113,11 @@ export class SessionFollowThrough {
    * After a merge, the checks on the merge commit: when they fail, a new session fixes the base branch, briefed with
    * the merged task; the person hears about it on the merged task. Passing, or nothing to report, ends the watch.
    */
-  private async postMerge(wi: WorkItem, journal: Journal, repo: { owner: string; name: string }, number: number): Promise<FollowThroughOutcome["outcome"] | undefined> {
+  private async postMerge(wi: WorkItem, journal: Journal, repo: { owner: string; name: string }, number: number, mergedAt: number): Promise<FollowThroughOutcome["outcome"] | undefined> {
     const key = `post-merge:${repo.owner}/${repo.name}#${number}`;
-    if (journal.sent.includes(key) || this.k.clock.now().getTime() - Date.parse(wi.completedAt ?? "") >= POST_MERGE_WATCH_MS) return undefined;
+    // The watch runs from this pull request's merge, also while the task waits for the other pull requests of its change set.
+    const since = this.k.clock.now().getTime() - mergedAt;
+    if (journal.sent.includes(key) || !(since < POST_MERGE_WATCH_MS)) return undefined;
     const forge = this.k.integrations.forgeFor(repo);
     const pr = await forge.getPullRequest(repo, number);
     if (!pr?.mergeSha) return undefined;
@@ -117,6 +133,8 @@ export class SessionFollowThrough {
     }
     delete journal.seen[key];
     if (!failed.length) {
+      // A fast check can pass before a slower CI posts its first status: a pass counts only after the grace time.
+      if (since < POST_MERGE_GRACE_MS) return undefined;
       journal.sent.push(key);
       return "post_merge_passed";
     }
@@ -151,6 +169,8 @@ export class SessionFollowThrough {
 
   /** Conflicts (`mergeable: false`), or a clean branch the forge won't merge until it has the base (`behind`). */
   private async mergeability(wi: WorkItem, journal: Journal, pr: PullRequest): Promise<FollowThroughOutcome["outcome"] | undefined> {
+    // GitHub reports a draft as `draft`, never `behind`: a stale branch is caught once the pull request is ready for review.
+    // Conflicts (`mergeable: false`) are reported for drafts too.
     const kind = pr.mergeable === false || pr.mergeableState === "dirty" ? "conflict" : pr.mergeable === true && pr.mergeableState === "behind" ? "behind" : undefined;
     if (!kind) return undefined;
     // `undefined` when nothing was sent: the CI check still runs for this pull request.

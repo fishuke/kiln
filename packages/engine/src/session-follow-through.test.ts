@@ -1,7 +1,7 @@
 import { FakeHarness, type FakeScript } from "@kiln/harness";
 import { FakeForge, FakeLinearAgentApi } from "@kiln/integrations";
 import { describe, expect, it } from "vitest";
-import { CI_SETTLE_MS, FOLLOW_THROUGH_ATTEMPTS } from "./session-follow-through";
+import { CI_SETTLE_MS, FOLLOW_THROUGH_ATTEMPTS, POST_MERGE_GRACE_MS, POST_MERGE_WATCH_MS } from "./session-follow-through";
 import { createTestKiln, sampleTree, waitFor } from "./testing";
 import { FakeClock } from "./types";
 
@@ -176,15 +176,27 @@ describe("session follow-through: after the merge", () => {
   });
 
   it("keeps watching while the merge commit has no checks yet, and ends the watch when they pass", async () => {
-    const { kiln, forge, wi } = await session();
+    const { kiln, clock, forge, wi } = await session();
     const merged = await forge.merge(repo, wi.pr!.number, "alice");
     const done = (await kiln.workflow.onPullRequestMerged("acme/web", wi.pr!.number, "alice"))!;
     forge.setChecks(repo, merged.mergeSha!, { status: "success", runs: [] });
     expect(await kiln.followThrough.check(done)).toEqual([]);
     forge.setChecks(repo, merged.mergeSha!, { status: "success", runs: [{ name: "ci", conclusion: "success" }] });
+    // A slower CI may not have posted yet: a pass counts only after the grace time.
+    expect(await kiln.followThrough.check(done)).toEqual([]);
+    clock.advance(POST_MERGE_GRACE_MS);
     expect(await kiln.followThrough.check(done)).toEqual([{ pr: "acme/web#1", outcome: "post_merge_passed" }]);
     expect(await kiln.followThrough.check(done)).toEqual([]);
     expect(kiln.workflow.list()).toHaveLength(1);
+  });
+
+  it("stops watching a merged pull request when the watch, counted from its merge, ends", async () => {
+    const { kiln, clock, forge, wi } = await session();
+    const merged = await forge.merge(repo, wi.pr!.number, "alice");
+    const done = (await kiln.workflow.onPullRequestMerged("acme/web", wi.pr!.number, "alice"))!;
+    clock.advance(POST_MERGE_WATCH_MS);
+    forge.setChecks(repo, merged.mergeSha!, failing);
+    expect(await kiln.followThrough.check(done)).toEqual([]);
   });
 });
 

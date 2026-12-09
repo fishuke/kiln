@@ -2032,6 +2032,17 @@ export class Workflow {
       return;
     }
     this.addMessage(wi.id, by, deliver);
+    // Already back at work for this review (the forge's webhook came first): the rest joins its findings, no second build.
+    const now = this.get(wi.id)!;
+    if (now.state === "building" && now.review?.verdict === "changes_requested") {
+      this.update(wi.id, (w) => {
+        w.review = { ...w.review!, findings: [...w.review!.findings, deliver], reviewers: [...new Set([...w.review!.reviewers, by])] };
+      });
+      // The build at work hears it now; a build not started yet reads it from the findings.
+      const live = this.k.runs.list({ workItemId: wi.id }).find((r) => this.k.runs.isActive(r.id) && r.status === "running");
+      if (live) await this.k.runs.steer(live.id, `Review findings to address:\n${deliver}`, by).catch(() => undefined);
+      return;
+    }
     await this.revise(wi.id, by, deliver);
   }
 

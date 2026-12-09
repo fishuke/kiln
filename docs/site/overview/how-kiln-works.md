@@ -87,7 +87,7 @@ The Runs list, the task page and the state pills show each task with one status:
 
 A session task shows its agent in the header, not the foreman: no foreman runs in a session. Stop is offered while work runs. A task that waits for a person is marked done, or cancelled, from the task menu.
 
-In a session, a message from any channel (the web, Slack, Linear, a review in Kiln or on the pull request) starts the next turn, from anyone the factory's [follow-up permission](../developer-tools/tasks-and-runs.md#talking-to-a-run) allows; a review on Kiln's review page always does. A session that Kiln parked, for example after a restart, continues on a message or on **Retry**.
+In a session, a message from any channel (the web, Slack, Linear, a review in Kiln or on the pull request) starts the next turn, from anyone the factory's [follow-up permission](../developer-tools/tasks-and-runs.md#talking-to-a-run) allows; a review on Kiln's review page (which needs `decide:merge`) always does. A session that Kiln parked, for example after a restart, continues on a message or on **Retry**.
 
 ## Where people decide
 

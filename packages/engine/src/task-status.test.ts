@@ -152,6 +152,39 @@ describe("task statuses: no dead ends (#56)", () => {
     expect(harness.started.at(-1)!.prompt).toContain("and the logout?");
   });
 
+  it("a pipeline review whose webhook came first builds once, with the review body and the line comments made in Kiln (#56)", async () => {
+    // The revision's build waits until Kiln's call has landed, as when that call arrives mid-build.
+    let release = () => {};
+    const landed = new Promise<void>((r) => (release = r));
+    let started = () => {};
+    const building = new Promise<void>((r) => (started = r));
+    const harness = new FakeHarness(async (ctx) => {
+      if (ctx.opts.prompt.includes("changes requested")) {
+        started();
+        await landed;
+      }
+      return edit(ctx);
+    });
+    const { kiln } = createTestKiln({ forge: new FakeForge(), preview: false, harness: () => harness });
+    const wi = await kiln.workflow.create({ factory: "webapp", title: "Fix login", body: "", source: { provider: "api" }, requester: "a@acme.test" });
+    await kiln.workflow.advance(wi.id);
+    const pr = kiln.workflow.get(wi.id)!.pr!;
+    const builds = () => kiln.runs.list({ workItemId: wi.id }).filter((r) => r.stage === "build").length;
+    const before = builds();
+    // The webhook (body only) sends the task back to build; Kiln's call for the same review lands while that build runs.
+    const hook = kiln.workflow.onReviewSubmitted(pr.repo, pr.number, "changes requested", "ada", { via: "github", body: "", login: "ada", reviewId: "20" });
+    await building;
+    expect(kiln.workflow.get(wi.id)!.state).toBe("building");
+    const kilnCall = kiln.workflow.onReviewSubmitted(pr.repo, pr.number, "- a.ts:5: use a constant", "ada", { via: "kiln", body: "", login: "ada", reviewId: "20" });
+    // Both parts of the review are findings of the one revision; neither replaces the other.
+    expect(kiln.workflow.get(wi.id)!.review?.findings).toEqual(["changes requested", "- a.ts:5: use a constant"]);
+    release();
+    await kilnCall;
+    await hook;
+    await kiln.workflow.advance(wi.id);
+    expect(builds()).toBe(before + 1);
+  });
+
   it("a reopened pull request puts the task back to waiting for its merge, and a second close parks it again", async () => {
     const { kiln, start } = session(edit);
     const wi = await start();

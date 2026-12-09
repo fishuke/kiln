@@ -42,8 +42,8 @@ class StoppedError extends Error {}
 const STAGE_RETRY_MS = [1, 2, 5, 10, 20, 30].map((m) => m * 60_000);
 /** How many restarts in a row may cut off the same stage before the task stops instead of picking up again. */
 const RESTART_RESUMES = 2;
-/** Agent-foreman events that show the task moved on since the last restart. */
-const RESTART_RESETS: ForemanEvent["type"][] = ["run_finished", "message", "gate_decided", "ci"];
+/** Agent-foreman events that show the task moved on since the last restart (CI finishing clears it in `foremanTurn`). */
+const RESTART_RESETS: ForemanEvent["type"][] = ["run_finished", "message", "gate_decided"];
 
 function specFrom(wi: WorkItem, res: SpecResult, run: Run): NonNullable<WorkItem["spec"]> {
   return {
@@ -704,6 +704,8 @@ export class Workflow {
       const checks = wi.branch ? await this.checksOfSet(wi) : { status: "success" as const, runs: [] };
       if (checks.status === "pending") return "wait";
       wi.blockedReason = undefined;
+      // CI finished while Kiln was up: the task moved on, so a restart from here on counts afresh.
+      wi.restarts = undefined;
       this.save(wi);
       const failed = checks.runs.filter((r) => r.conclusion !== "success").map((r) => r.name);
       this.k.store.put<ForemanEvent>(C.foremanEvents, { id: newId("fev"), workItemId: wi.id, at: this.k.clock.now().toISOString(), type: "ci", text: checks.status === "failure" ? `CI failed: ${failed.join(", ")}` : "CI passed" });

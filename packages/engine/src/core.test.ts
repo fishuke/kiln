@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FakeProvider, heuristicRule, type FakeRule } from "@kiln/decide";
 import { treeSha, type ResolvedAgent } from "@kiln/definitions";
-import { FakeHarness, type HarnessAdapter, type StartOptions } from "@kiln/harness";
+import { FakeHarness, type HarnessAdapter, type HarnessSession, type StartOptions } from "@kiln/harness";
 import { FakeForge } from "@kiln/integrations";
 import type { SandboxProvider, SandboxSpec } from "@kiln/sandbox";
 import { FakeSandboxProvider } from "@kiln/sandbox/testing";
@@ -164,6 +164,21 @@ describe("recovering after a restart", () => {
     // The step that handed off has returned once its advance settles.
     await restarted.workflow.advance(wi.id);
     expect(restarted.workflow.get(wi.id)?.restarts).toBeUndefined();
+  });
+
+  it("counts afresh as soon as the cut-off stage finishes, before the next stage starts", async () => {
+    const { kiln } = createTestKiln({ preview: false });
+    const wi = await kiln.workflow.create({ factory: "webapp", title: "Save room lists", body: "- whitelist", source: { provider: "api" }, requester: "a@acme.test" });
+    const plan = { mode: "foreman", cursor: 0, stages: [{ id: "build", kind: "build", agent: "implement" }, { id: "review", kind: "review", agent: "review", advisory: true }, { id: "handoff", kind: "handoff", action: "handoff" }] };
+    kiln.store.put(C.workItems, { ...kiln.workflow.get(wi.id)!, state: "building", plan, triage: { kind: "feature", size: "s" } });
+    // The review agent never ends, so the task stays at review: the build stage is done and the next one has started.
+    const agents = fakeAgents();
+    const stalled: HarnessAdapter = { type: "fake", start: () => new Promise<HarnessSession>(() => undefined) };
+    const { kiln: restarted } = createTestKiln({ preview: false, store: kiln.store, harness: (type, agentType) => (agentType === "REVIEW" ? stalled : agents(type, agentType)) });
+    expect(restarted.recoverInterrupted().resumed).toEqual([wi.id]);
+    expect(restarted.workflow.get(wi.id)?.restarts).toEqual({ at: "stage build", count: 1 });
+    const reviewing = await waitFor(restarted, wi.id, ["reviewing"]);
+    expect(reviewing.restarts).toBeUndefined();
   });
 
   it("with restartResumes 0, always stops as before", async () => {

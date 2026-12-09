@@ -1,3 +1,4 @@
+import type { HarnessAdapter, HarnessSession } from "@kiln/harness";
 import { describe, expect, it } from "vitest";
 import { parseActions } from "./agent-foreman";
 import { createTestKiln, sampleTree, waitFor } from "./testing";
@@ -99,10 +100,12 @@ describe("agent foreman", { timeout: 60_000 }, () => {
     const wi = await kiln.workflow.create({ factory: "webapp", title: "Saved carts", body: "", source: { provider: "api" }, requester: "a@acme.test" });
     const cutOff = (turns: number) =>
       kiln.store.put(C.workItems, { ...kiln.workflow.get(wi.id)!, state: "building", blockedReason: undefined, plan: { mode: "agent", cursor: 0, stages: [] }, foreman: { turns, idleTurns: 0, failedTurns: 0 } });
+    // Runs that never end, so nothing finishes between the two restarts.
+    const stalled: HarnessAdapter = { type: "fake", start: () => new Promise<HarnessSession>(() => undefined) };
     // Each restart lands on a later foreman turn, as it does when the foreman starts the run again; it is still the same work.
     const restartAt = (turns: number) => {
       cutOff(turns);
-      return createTestKiln({ tree: agentTree(), preview: false, store: kiln.store, restartResumes: 1, harness: { start: () => new Promise(() => undefined) } as never }).kiln.recoverInterrupted();
+      return createTestKiln({ tree: agentTree(), preview: false, store: kiln.store, restartResumes: 1, harness: () => stalled }).kiln.recoverInterrupted();
     };
     expect(restartAt(3)).toMatchObject({ resumed: [wi.id] });
     expect(restartAt(4)).toMatchObject({ workItems: [wi.id], resumed: [] });

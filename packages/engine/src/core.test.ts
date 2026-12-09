@@ -142,6 +142,34 @@ describe("recovering after a restart", () => {
     expect(resumed.runs.list({ workItemId: wi.id }).map((r) => r.agent)).not.toContain("triage");
   });
 
+  it("picks review up again from reviewing, and records each pick-up in the audit log", async () => {
+    const { kiln } = createTestKiln({ preview: false });
+    const wi = await kiln.workflow.create({ factory: "webapp", title: "Save room lists", body: "- whitelist", source: { provider: "api" }, requester: "a@acme.test" });
+    const plan = { mode: "foreman", cursor: 0, stages: [{ id: "review", kind: "review", agent: "review", advisory: true }, { id: "handoff", kind: "handoff", action: "handoff" }] };
+    kiln.store.put(C.workItems, { ...kiln.workflow.get(wi.id)!, state: "reviewing", plan, triage: { kind: "feature", size: "s" } });
+    const { kiln: restarted } = createTestKiln({ preview: false, store: kiln.store });
+    expect(restarted.recoverInterrupted()).toEqual({ runs: [], workItems: [], resumed: [wi.id] });
+    await waitFor(restarted, wi.id, ["handed_off"]);
+    expect(restarted.auditLog().filter((a) => a.action === "work_item.resumed_after_restart")).toMatchObject([{ actor: "kiln:restart", target: wi.id, details: { at: "stage review", count: 1 } }]);
+  });
+
+  it("with restartResumes 0, always stops as before", async () => {
+    const { kiln } = createTestKiln({ preview: false });
+    const wi = await kiln.workflow.create({ factory: "webapp", title: "Save room lists", body: "- whitelist", source: { provider: "api" }, requester: "a@acme.test" });
+    kiln.store.put(C.workItems, { ...kiln.workflow.get(wi.id)!, state: "triaging" });
+    const { kiln: restarted } = createTestKiln({ preview: false, store: kiln.store, restartResumes: 0 });
+    expect(restarted.recoverInterrupted()).toEqual({ runs: [], workItems: [wi.id], resumed: [] });
+    expect(restarted.workflow.get(wi.id)).toMatchObject({ state: "blocked", blockedReason: expect.stringMatching(/restarted 1 times/) });
+  });
+
+  it("counts restarts afresh once a person retries a task that hit the limit", async () => {
+    const { kiln } = createTestKiln({ preview: false, restartResumes: 1 });
+    const wi = await kiln.workflow.create({ factory: "webapp", title: "Save room lists", body: "- whitelist", source: { provider: "api" }, requester: "a@acme.test" });
+    kiln.store.put(C.workItems, { ...kiln.workflow.get(wi.id)!, state: "blocked", blockedReason: "Kiln restarted 2 times", restarts: { at: "the start", count: 2 } });
+    await kiln.workflow.retry(wi.id, "a@acme.test");
+    expect(kiln.workflow.get(wi.id)?.restarts).toBeUndefined();
+  });
+
   it("stops a session's turn instead of picking it up: the person sends the next message", async () => {
     const { kiln } = createTestKiln({ preview: false });
     const wi = await kiln.workflow.create({ factory: "webapp", title: "Chat", body: "hi", source: { provider: "api" }, requester: "a@acme.test" });

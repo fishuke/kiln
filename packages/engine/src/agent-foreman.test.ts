@@ -78,6 +78,22 @@ describe("agent foreman", { timeout: 60_000 }, () => {
     expect(done.conversation.map((m) => m.text)).toContain("Picking up where I left off.");
   });
 
+  it("after a restart, hears which runs the restart cut off", async () => {
+    const { kiln } = createTestKiln({ tree: agentTree(), preview: false });
+    const sha = kiln.defs.require("webapp").appliedSha!;
+    const wi = await kiln.workflow.create({ factory: "webapp", title: "Saved carts", body: "", source: { provider: "api" }, requester: "a@acme.test" });
+    kiln.store.put(C.workItems, { ...kiln.workflow.get(wi.id)!, state: "building", plan: { mode: "agent", cursor: 0, stages: [] }, foreman: { turns: 3, idleTurns: 0, failedTurns: 0 } });
+    const run = await kiln.runs.execute({ factory: "webapp", sha, agent: "implement", prompt: "build it", push: false });
+    // The server died mid-run: the run is saved as running, then the restart ends it.
+    kiln.store.put(C.runs, { ...run, status: "running", workItemId: wi.id, stage: "build", finishedAt: undefined });
+    // Every reading of the clock is a moment later, as on a real server where startup takes time.
+    let t = Date.parse("2030-01-01T00:00:00Z");
+    const { kiln: restarted } = createTestKiln({ tree: agentTree(), preview: false, store: kiln.store, clock: { now: () => new Date((t += 1000)) } });
+    expect(restarted.recoverInterrupted()).toMatchObject({ runs: [run.id], resumed: [wi.id] });
+    const told = restarted.store.list<ForemanEvent>(C.foremanEvents, (e) => e.workItemId === wi.id && e.type === "restarted");
+    expect(told.map((e) => e.text)).toEqual([`Kiln restarted while this task was working. Runs cut off: implement (${run.id}). Decide what to run again.`]);
+  });
+
   it("stops with a clear reason at the turn limit", async () => {
     const { kiln } = createTestKiln({ tree: agentTree(", maxTurns: 2"), preview: false });
     const wi = await kiln.workflow.create({ factory: "webapp", title: "Big change", body: "", source: { provider: "api" }, requester: "a@acme.test" });

@@ -321,6 +321,8 @@ export class Workflow {
   private unblock(id: string, reason: string) {
     const wi = this.get(id)!;
     wi.blockedReason = undefined;
+    // A person sent it back to work: restarts count afresh.
+    wi.restarts = undefined;
     wi.foreman = { turns: wi.foreman?.turns ?? 0, idleTurns: 0, failedTurns: 0 };
     this.save(wi);
     this.move(wi, "building", reason);
@@ -331,6 +333,8 @@ export class Workflow {
     const wi = this.get(id)!;
     wi.blockedReason = undefined;
     wi.loops = {};
+    // A person sent it back to work: restarts count afresh.
+    wi.restarts = undefined;
     this.save(wi);
     const stage = wi.plan?.stages[wi.plan.cursor];
     this.move(wi, stage?.kind === "spec" ? "planning" : "building", reason);
@@ -363,17 +367,19 @@ export class Workflow {
         stopped.push(wi.id);
         continue;
       }
+      // Runs the restart cut off ended after the task's last save; read that before this save moves it.
+      const since = item.updatedAt;
       item.restarts = { at, count };
       if (!this.isAgentMode(item)) this.say(item, "kiln", "system", `Kiln restarted while this task was working. Picking up again at ${at}.`);
       this.save(item);
       resumed.push(wi.id);
+      this.k.audit("kiln:restart", "work_item.resumed_after_restart", wi.id, { at, count });
       // An agent foreman picks up where it was: it hears which runs were cut off and decides.
       if (this.isAgentMode(item)) {
-        const cut = this.k.runs.list({ workItemId: wi.id }).filter((r) => r.status !== "succeeded" && r.finishedAt && r.finishedAt >= wi.updatedAt && r.stage !== "foreman");
+        const cut = this.k.runs.list({ workItemId: wi.id }).filter((r) => r.status !== "succeeded" && r.finishedAt && r.finishedAt >= since && r.stage !== "foreman");
         this.queue(wi.id, "restarted", `Kiln restarted while this task was working.${cut.length ? ` Runs cut off: ${cut.map((r) => `${r.agent} (${r.id})`).join(", ")}.` : ""} Decide what to run again.`);
         continue;
       }
-      this.k.audit("kiln:restart", "work_item.resumed_after_restart", wi.id, { at, count });
       void this.advance(wi.id);
     }
     return { resumed, stopped };

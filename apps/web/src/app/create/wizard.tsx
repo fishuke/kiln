@@ -141,7 +141,7 @@ export function CreateWizard({ connections, takenAliases, templates, team, user 
   const [restored, setRestored] = useState(false);
   const draft = (): FactoryDraft => ({ step, forge, repos, name, alias, aliasTouched, description, avatarKey, flow, agents: chosenAgents, chat, tracker, selfImprovement, preset, models, automations, enableLearning, firstTask });
   useEffect(() => {
-    const d = loadDraft(localStorage, key, Date.now());
+    const d = key ? loadDraft(localStorage, key, Date.now()) : null;
     if (d) {
       applyDraft(
         d,
@@ -152,11 +152,12 @@ export function CreateWizard({ connections, takenAliases, templates, team, user 
     setRestored(true);
   }, [key]);
   useEffect(() => {
-    if (restored) saveDraft(localStorage, key, draft(), Date.now());
+    if (restored && key) saveDraft(localStorage, key, draft(), Date.now());
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [restored, key, step, forge, repos, name, alias, aliasTouched, description, avatarKey, flow, chosenAgents, chat, tracker, selfImprovement, preset, models, automations, enableLearning, firstTask]);
   /** Save now, before a link takes the person to another page. */
-  const keepDraft = (patch: Partial<FactoryDraft> = {}) => saveDraft(localStorage, key, { ...draft(), ...patch }, Date.now());
+  const keepDraft = (patch: Partial<FactoryDraft> = {}) => key && saveDraft(localStorage, key, { ...draft(), ...patch }, Date.now());
+  const dropDraft = () => key && clearDraft(localStorage, key);
 
   const effectiveAlias = aliasTouched ? alias : toAlias(name);
   const aliasError = name || aliasTouched ? validateAlias(effectiveAlias, takenAliases) : null;
@@ -220,7 +221,7 @@ export function CreateWizard({ connections, takenAliases, templates, team, user 
         toast.error(r.error, { description: r.errors?.slice(1, 4).join("\n") });
         return;
       }
-      clearDraft(localStorage, key);
+      dropDraft();
       toast.success(`${name} is ready`);
       router.push(r.workItem ? `/runs/${r.workItem}` : `/f/${r.factory}/dashboard`);
       router.refresh();
@@ -241,7 +242,7 @@ export function CreateWizard({ connections, takenAliases, templates, team, user 
     <div className="fixed inset-0 z-40 flex overflow-hidden bg-background">
       <div className="flex min-w-0 flex-1 flex-col overflow-y-auto lg:w-1/2 lg:flex-none">
         <div className="flex items-center px-6 py-5">
-          <Link href="/runs/new" onClick={() => clearDraft(localStorage, key)} className="flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground">
+          <Link href="/runs/new" onClick={dropDraft} className="flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground">
             <X className="size-4" /> Exit
           </Link>
         </div>

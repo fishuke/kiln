@@ -8,7 +8,7 @@ import { ClearBrowserDrafts } from "./clear-browser-drafts";
 
 export const metadata: Metadata = { title: "Log in" };
 
-export default async function LoginPage({ searchParams }: { searchParams: Promise<{ next?: string; error?: string }> }) {
+export default async function LoginPage({ searchParams }: { searchParams: Promise<{ next?: string; error?: string; signed_out?: string }> }) {
   const sp = await searchParams;
   const next = safeNext(sp.next);
   const providers = await safe(() => api.withToken("").authProviders(), { password: true, github: false, openSignup: false, needsOwner: false });
@@ -28,7 +28,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
         )
       }
     >
-      <ClearBrowserDrafts />
+      {sp.signed_out && <ClearBrowserDrafts />}
       {sp.error && <p className="mb-4 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">{sp.error}</p>}
       {providers.github && (
         <>

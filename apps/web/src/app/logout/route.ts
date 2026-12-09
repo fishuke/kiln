@@ -10,7 +10,8 @@ export async function GET(req: NextRequest) {
   const url = req.nextUrl.clone();
   const next = safeNext(req.nextUrl.searchParams.get("next"), "");
   url.pathname = "/login";
-  url.search = next ? `?next=${encodeURIComponent(next)}` : "";
+  // signed_out=1 tells the login page to clear what this person left in the browser (factory drafts).
+  url.search = `?signed_out=1${next ? `&next=${encodeURIComponent(next)}` : ""}`;
   const res = NextResponse.redirect(url);
   res.cookies.delete(SESSION_COOKIE);
   res.cookies.delete(TEAM_COOKIE);

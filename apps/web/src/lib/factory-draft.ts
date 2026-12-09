@@ -38,9 +38,12 @@ export type DraftStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
 const PREFIX = "kiln:create-factory-draft:";
 
-/** One draft per person and team, so someone else signing in on the same browser does not get it. */
-export function draftKey(team: string | undefined, user: string | undefined): string {
-  return `${PREFIX}${user || "anonymous"}:${team || "default"}`;
+/**
+ * One draft per person and team, so someone else signing in on the same browser does not get it.
+ * Null when the person is unknown: then nothing is kept, rather than a draft others could see.
+ */
+export function draftKey(team: string | undefined, user: string | undefined): string | null {
+  return user ? `${PREFIX}${user}:${team || "default"}` : null;
 }
 
 /** The step to come back to: never the last one, which runs the connection tests on the way in. */

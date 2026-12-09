@@ -28,7 +28,7 @@ vi.mock("@/lib/toast", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 const { CreateWizard } = await import("./wizard");
 
-const KEY = draftKey("team-1", "user-1");
+const KEY = draftKey("team-1", "user-1")!;
 const saved = (): FactoryDraft | null => {
   const raw = localStorage.getItem(KEY);
   return raw ? (JSON.parse(raw) as { draft: FactoryDraft }).draft : null;
@@ -63,6 +63,13 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("create factory wizard draft", () => {
+  it("keeps nothing when the person is unknown", async () => {
+    render(<CreateWizard connections={[]} takenAliases={[]} templates={[]} team="team-1" />);
+    fireEvent.click((await screen.findAllByText("Connect"))[0]!);
+    await act(async () => {});
+    expect(localStorage.length).toBe(0);
+  });
+
   it("saves the chosen code host when Connect leaves the page", async () => {
     wizard();
     await waitFor(() => expect(saved()).not.toBeNull());

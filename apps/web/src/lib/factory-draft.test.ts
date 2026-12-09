@@ -30,22 +30,23 @@ const draft: FactoryDraft = {
 describe("factory draft", () => {
   it("keeps the form across a visit to the integrations page", () => {
     const s = memory();
-    const key = draftKey("team-a", "u1");
+    const key = draftKey("team-a", "u1")!;
     saveDraft(s, key, draft, 1_000);
     expect(loadDraft(s, key, 2_000)).toEqual(draft);
   });
 
   it("keeps one draft per person and team", () => {
     const s = memory();
-    saveDraft(s, draftKey("team-a", "u1"), draft, 0);
-    expect(loadDraft(s, draftKey("team-b", "u1"), 0)).toBeNull();
-    expect(loadDraft(s, draftKey("team-a", "u2"), 0)).toBeNull();
-    expect(draftKey(undefined, undefined)).toBe("kiln:create-factory-draft:anonymous:default");
+    saveDraft(s, draftKey("team-a", "u1")!, draft, 0);
+    expect(loadDraft(s, draftKey("team-b", "u1")!, 0)).toBeNull();
+    expect(loadDraft(s, draftKey("team-a", "u2")!, 0)).toBeNull();
+    expect(draftKey("team-a", undefined)).toBeNull();
+    expect(draftKey(undefined, "u1")).toBe("kiln:create-factory-draft:u1:default");
   });
 
   it("never keeps the custom setup commands, which can hold tokens", () => {
     const s = memory();
-    const key = draftKey("t", "u1");
+    const key = draftKey("t", "u1")!;
     const withSetup = { ...draft, setup: "GITHUB_TOKEN=ghp_secret npm ci" } as FactoryDraft;
     saveDraft(s, key, withSetup, 0);
     expect(s.map.get(key)).not.toContain("ghp_secret");
@@ -60,7 +61,7 @@ describe("factory draft", () => {
   });
 
   it("clears every draft at sign-out and leaves other settings", () => {
-    const map = new Map<string, string>([[draftKey("a", "u1"), "{}"], [draftKey("b", "u2"), "{}"], ["kiln-sidebar-collapsed", "1"]]);
+    const map = new Map<string, string>([[draftKey("a", "u1")!, "{}"], [draftKey("b", "u2")!, "{}"], ["kiln-sidebar-collapsed", "1"]]);
     clearAllDrafts({ get length() { return map.size; }, key: (i) => [...map.keys()][i] ?? null, removeItem: (k) => void map.delete(k) });
     expect([...map.keys()]).toEqual(["kiln-sidebar-collapsed"]);
   });
@@ -73,7 +74,7 @@ describe("factory draft", () => {
 
   it("drops a cleared, stale or broken draft", () => {
     const s = memory();
-    const key = draftKey("t", "u1");
+    const key = draftKey("t", "u1")!;
     saveDraft(s, key, draft, 0);
     clearDraft(s, key);
     expect(loadDraft(s, key, 0)).toBeNull();

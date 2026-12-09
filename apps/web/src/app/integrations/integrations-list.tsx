@@ -12,7 +12,7 @@ import { useAction } from "@/components/kiln/use-action";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
-import { clearReturnPath, loadReturnPath, returnLabel, safeReturnPath, saveReturnPath } from "@/lib/return-path";
+import { clearReturnPath, loadReturnPath, returnForVisit, returnLabel } from "@/lib/return-path";
 import { initialPanel, webhookUrl, type IntegrationSpec, type IntegrationState } from "@/lib/integration-catalog";
 import { completeConnect, createGitHubApp, disconnectProvider, removeGitHubApp, startConnect, testConnect } from "./actions";
 
@@ -57,9 +57,7 @@ export function IntegrationsList({ rows, publicUrl, canAdmin, connectionsApi, gi
   // hour because an OAuth round trip comes back here without the query.
   const [returnTo, setReturnTo] = useState<string | null>(null);
   useEffect(() => {
-    const fromQuery = safeReturnPath(sp.get("return"));
-    if (fromQuery) saveReturnPath(sessionStorage, fromQuery, Date.now());
-    setReturnTo(fromQuery ?? loadReturnPath(sessionStorage, Date.now()));
+    setReturnTo(returnForVisit(sp, sessionStorage, Date.now()));
   }, [sp]);
 
   // OAuth providers send people back here with ?provider=…&connected=1 or &error=…
@@ -76,8 +74,13 @@ export function IntegrationsList({ rows, publicUrl, canAdmin, connectionsApi, gi
         router.replace(back);
         return;
       }
-    } else if (sp.get("error")) toast.error(`${name}: ${sp.get("error")}`);
-    router.replace(path);
+      router.replace(path);
+      return;
+    }
+    if (sp.get("error")) toast.error(`${name}: ${sp.get("error")}`);
+    // Keep the way back to the wizard after a failed attempt.
+    const back = loadReturnPath(sessionStorage, Date.now());
+    router.replace(back ? `${path}?return=${encodeURIComponent(back)}` : path);
   }, [sp, rows, router, path]);
 
   const connect = (row: Row) => {
@@ -98,7 +101,7 @@ export function IntegrationsList({ rows, publicUrl, canAdmin, connectionsApi, gi
     <>
       {returnTo && (
         <div className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-violet-200 bg-violet-50/60 px-4 py-3 text-sm dark:border-violet-500/30 dark:bg-violet-500/10">
-          <span className="text-muted-foreground">{returnTo.startsWith("/create") ? "Your factory setup is saved. " : ""}Go back when you are done connecting.</span>
+          <span className="text-muted-foreground">Your factory setup is saved. Go back when you are done connecting.</span>
           <Button variant="outline" size="sm" render={<Link href={returnTo} onClick={() => clearReturnPath(sessionStorage)} />} nativeButton={false}>
             <ArrowLeft /> {returnLabel(returnTo)}
           </Button>

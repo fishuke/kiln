@@ -1,4 +1,5 @@
-import { FakeGitHubActivity, normalizeGitHubEvents, type IncomingEvent } from "@kiln/integrations";
+import { FakeHarness } from "@kiln/harness";
+import { FakeForge, FakeGitHubActivity, normalizeGitHubEvents, type IncomingEvent } from "@kiln/integrations";
 import { describe, expect, it, vi } from "vitest";
 import { GitHubPoller } from "./github-poll";
 import { createTestKiln } from "./testing";
@@ -38,10 +39,25 @@ describe("GitHub poller", () => {
   });
 
   it("puts a task parked for a closed pull request back when polling sees the pull request open again (#56)", async () => {
-    const { kiln } = createTestKiln({ clock: new FakeClock() });
-    const reopened = vi.spyOn(kiln.workflow, "onPullRequestReopened");
-    await new GitHubPoller(kiln, fixtureApi()).poll();
-    expect(reopened).toHaveBeenCalledWith("acme/web", 2);
+    const harness = new FakeHarness(async (ctx) => {
+      await ctx.opts.sandbox.writeFile(`${ctx.opts.cwd ? `${ctx.opts.cwd}/` : ""}a.txt`, "x");
+      return { summary: "Changed it." };
+    });
+    const { kiln } = createTestKiln({ clock: new FakeClock(), forge: new FakeForge(), preview: false, harness: () => harness });
+    const wi = await kiln.workflow.create({ factory: "webapp", title: "Fix it", body: "", source: { provider: "kiln" }, requester: "a@acme.test", session: true });
+    await kiln.workflow.advance(wi.id);
+    const pr = kiln.workflow.get(wi.id)!.pr!;
+    await kiln.workflow.onPullRequestClosed(pr.repo, pr.number);
+    expect(kiln.workflow.get(wi.id)!.state).toBe("blocked");
+    const [owner, name] = pr.repo.split("/");
+    const api = new FakeGitHubActivity({
+      repos: [{ owner: owner!, name: name! }],
+      pulls: [{ number: pr.number, state: "open", created_at: T, updated_at: T, title: "Fix it", body: "", html_url: pr.url, user: { login: "kiln" }, head: { ref: "feat", sha: "abc123" }, base: { ref: "main" }, draft: false, labels: [] }],
+    });
+    await new GitHubPoller(kiln, api).poll();
+    const after = kiln.workflow.get(wi.id)!;
+    expect(after.state).toBe("handed_off");
+    expect(after.pr?.closedAt).toBeUndefined();
   });
 
   it("feeds the same downstream pipeline the webhook uses (routeGitHubMentions + automations.handle)", async () => {

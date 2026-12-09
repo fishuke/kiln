@@ -1585,6 +1585,8 @@ export class Workflow {
     if (!first && !s.pending.length) {
       // Nothing new to work on: the task waits for the person, not in building.
       if (wi.state === "building") this.move(wi, "handed_off", "nothing to continue");
+      // A pull request closed meanwhile: nothing is left to merge, so the task parks for it (as after a turn).
+      if (this.closedPrs(this.get(wi.id)!).length) this.parkClosed(wi.id);
       return "done";
     }
     const messages = s.pending.map((m) => `${m.by}: ${m.text}`).join("\n\n");
@@ -1642,10 +1644,11 @@ export class Workflow {
 
   /** A person's message in a session: fed into the running turn, or the next turn's request. */
   /** `review`: a review made in Kiln's review page, acted on even from someone the factory does not take follow-ups from. */
-  async sessionMessage(id: string, by: string, text: string, via = "web", attachments: Attachment[] = [], opts: { review?: boolean } = {}) {
+  async sessionMessage(id: string, by: string, text: string, via = "web", attachments: Attachment[] = [], opts: { review?: boolean; recorded?: boolean } = {}) {
     const wi = this.get(id) as Item | undefined;
     if (!wi || !this.isSession(wi) || !isActive(wi.state)) return;
-    this.addMessage(id, by, text, attachments);
+    // `recorded`: the message is already in the conversation (a forge review declined before it was made in Kiln).
+    if (!opts.recorded) this.addMessage(id, by, text, attachments);
     // The agent reads the files from the conversation; the turn names them.
     if (attachments.length) text = `${text}\n(attached ${attachments.map((a) => a.name).join(", ")})`;
     if (!opts.review && !this.k.runs.mayFollowUpTask(wi, by)) {
@@ -1882,13 +1885,14 @@ export class Workflow {
     upsertPr(wi, { ...prev, closedAt: undefined });
     this.say(wi, "kiln", "system", `${repo}#${number} was reopened.`);
     this.save(wi);
-    if (wi.state !== "blocked" || !isClosedReason(wi.blockedReason)) return this.get(wi.id);
+    if (!isClosedPark(wi)) return this.get(wi.id);
     if (this.closedPrs(wi).length) {
       this.parkClosed(wi.id);
       return this.get(wi.id);
     }
     const fresh = this.get(wi.id) as Item;
     fresh.blockedReason = undefined;
+    fresh.blockedForClose = undefined;
     this.move(fresh, "handed_off", `${repo}#${number} reopened`);
     // The merge gates this close expired open again, as they were (a session has none).
     const expired = this.k.gates.list({ workItemId: wi.id }).filter((g) => g.kind === "merge" && g.decidedBy === `forge:closed:${repo}#${number}` && (g.decidedAt ?? "") >= closedAt);
@@ -1913,12 +1917,16 @@ export class Workflow {
         : `${names} was closed without merging. Reopen it to continue, or cancel the task.`;
     // Blocked for another reason (a question, a failure): that reason stays; this one shows once it is resolved.
     if (wi.state === "blocked") {
-      if (isClosedReason(wi.blockedReason)) this.update(id, (w) => {
+      if (isClosedPark(wi)) this.update(id, (w) => {
         w.blockedReason = reason;
+        w.blockedForClose = reason;
       });
       return;
     }
     this.park(id, reason);
+    this.update(id, (w) => {
+      if (w.state === "blocked" && w.blockedReason === reason) w.blockedForClose = reason;
+    });
   }
 
   /** What a spec retry can run on: the spec agent, its harness and configured model, the factory's routers and the model that wrote the spec. */
@@ -1995,21 +2003,36 @@ export class Workflow {
     const wi = this.byPullRequest(repo, number);
     if (!wi || !isActive(wi.state)) return;
     const key = opts.reviewId ? `review:${opts.reviewId}` : `${opts.login ?? by}:${(opts.body || text).trim()}`;
-    if (wi.handledReviews?.includes(key)) return;
+    const handled = wi.handledReviews ?? [];
+    const kiln = opts.via === "kiln";
     const session = this.isSession(wi);
+    let deliver = text;
+    let recorded = false;
+    if (handled.includes(key)) {
+      // The forge's webhook came first and carried the review body only: the line comments made in Kiln still go to the agent.
+      if (!kiln || handled.includes(`${key}:lines`)) return;
+      deliver = text.slice((opts.body ?? "").trim().length).trim();
+      if (!deliver) return;
+    } else if (handled.includes(`${key}:seen`)) {
+      // Declined from the forge and already in the conversation: only the same review made in Kiln acts on it.
+      if (!kiln) return;
+      recorded = true;
+    }
     // A session takes a forge review like any message, under the factory's follow-up permission; one made in Kiln is acted on.
-    const acted = !session || opts.via === "kiln" || this.k.runs.mayFollowUpTask(wi, by);
+    const acted = !session || kiln || this.k.runs.mayFollowUpTask(wi, by);
     this.update(wi.id, (w) => {
-      // A declined review is not marked handled: the same review made in Kiln afterwards is still acted on.
-      if (acted) w.handledReviews = [...(w.handledReviews ?? []), key].slice(-50);
-      if (w.pr && !w.pr.firstReviewAt) w.pr.firstReviewAt = this.k.clock.now().toISOString();
+      // A declined review is marked seen, not handled: the same review made in Kiln afterwards is still acted on.
+      const marks = !acted ? [`${key}:seen`] : kiln ? [key, `${key}:lines`] : [key];
+      w.handledReviews = [...(w.handledReviews ?? []), ...marks.filter((m) => !w.handledReviews?.includes(m))].slice(-50);
+      if (acted && w.pr && !w.pr.firstReviewAt) w.pr.firstReviewAt = this.k.clock.now().toISOString();
     });
     if (session) {
-      await this.sessionMessage(wi.id, by, `Pull request review: ${text}`, opts.via, [], { review: opts.via === "kiln" });
+      const prefix = deliver === text ? "Pull request review" : "Pull request review, line comments";
+      await this.sessionMessage(wi.id, by, `${prefix}: ${deliver}`, opts.via, [], { review: kiln, recorded });
       return;
     }
-    this.addMessage(wi.id, by, text);
-    await this.revise(wi.id, by, text);
+    this.addMessage(wi.id, by, deliver);
+    await this.revise(wi.id, by, deliver);
   }
 
   /** Send handed-off work back to the build stage with a person's feedback; false when there is no build stage. */
@@ -2027,9 +2050,9 @@ export class Workflow {
   }
 }
 
-/** A blocked reason Kiln set because a pull request was closed without merging. */
-function isClosedReason(reason: string | undefined): boolean {
-  return Boolean(reason?.includes("was closed without merging"));
+/** Blocked because Kiln parked the task for a pull request closed without merging, and for nothing since. */
+function isClosedPark(wi: WorkItem): boolean {
+  return wi.state === "blocked" && Boolean(wi.blockedForClose) && wi.blockedReason === wi.blockedForClose;
 }
 
 /** Gates a spec retry applies to: a spec review, or the question a failed spec run left. */

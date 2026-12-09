@@ -128,7 +128,7 @@ export type WorkItem = {
   evidence?: EvidencePackage;
   /** `needsHuman: false` when review-risk said no person needs to read the code (ADR-010). */
   review?: { verdict: string; findings: string[]; reviewers: string[]; needsHuman?: boolean };
-  /** Reviews already acted on (`<login>:<body>`), so the forge's webhook for a review sent from Kiln is not handled twice. */
+  /** Reviews already seen (`review:<id>`, or `<login>:<body>` without an id; `:seen` declined, `:lines` with line comments), so the forge's webhook for a review sent from Kiln is not handled twice. */
   handledReviews?: string[];
   loops: Record<string, number>;
   conversation: ConversationEntry[];
@@ -137,6 +137,8 @@ export type WorkItem = {
   costUsd: number;
   budgetUsd?: number;
   blockedReason?: string;
+  /** Set when Kiln parked the task because a pull request closed without merging: the reason it set, so a reopen clears only that block. */
+  blockedForClose?: string;
   /** Where the last restart cut this task off and how many restarts in a row cut it off there. */
   restarts?: { at: string; count: number };
   /** Set while a stage waits to retry after a temporary platform error; the tick retries it then. */

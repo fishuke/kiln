@@ -231,6 +231,60 @@ describe("task statuses: no dead ends (#56)", () => {
     await turns(wi.id, n);
   });
 
+  it("line comments made in Kiln reach the agent when the forge's webhook for the review came first (#56)", async () => {
+    const { kiln, harness, start, turns } = session(edit);
+    const wi = await start();
+    // A line-comment-only review: the webhook carries no body, Kiln's submit carries the line comments.
+    await kiln.automations.handle({ provider: "github", event: "pull_request_review_submitted", data: { repo: wi.pr!.repo, number: wi.pr!.number, review_id: 10, author: "ada", review_state: "changes_requested" }, deliveryId: "w10" });
+    await turns(wi.id, 2);
+    await kiln.workflow.onReviewSubmitted(wi.pr!.repo, wi.pr!.number, "- a.ts:5: use a constant", "ada", { via: "kiln", body: "", login: "ada", reviewId: "10" });
+    await turns(wi.id, 3);
+    expect(harness.started[2]!.prompt).toContain("a.ts:5: use a constant");
+    // Made again (a retried request): nothing more.
+    await kiln.workflow.onReviewSubmitted(wi.pr!.repo, wi.pr!.number, "- a.ts:5: use a constant", "ada", { via: "kiln", body: "", login: "ada", reviewId: "10" });
+    await turns(wi.id, 3);
+  });
+
+  it("a declined forge review is in the conversation once and does not count as the first review (#56)", async () => {
+    const { kiln, start, turns } = session(edit, "followUpPermission: RUN_CREATOR\n");
+    const wi = await start();
+    const hook = (deliveryId: string) =>
+      kiln.automations.handle({ provider: "github", event: "pull_request_review_submitted", data: { repo: wi.pr!.repo, number: wi.pr!.number, review_id: 11, text: "Rename it.", author: "ada", review_state: "commented" }, deliveryId });
+    await hook("w11");
+    await hook("w11-again");
+    expect(kiln.workflow.get(wi.id)!.pr?.firstReviewAt).toBeUndefined();
+    await kiln.workflow.onReviewSubmitted(wi.pr!.repo, wi.pr!.number, "Rename it.", "ada", { via: "kiln", body: "Rename it.", login: "ada", reviewId: "11" });
+    const after = await turns(wi.id, 2);
+    expect(after.conversation.filter((m) => m.text.includes("Rename it.")).length).toBe(1);
+    expect(after.pr?.firstReviewAt).toBeDefined();
+  });
+
+  it("a session with nothing to continue parks for a pull request closed meanwhile instead of showing Answered (#56)", async () => {
+    const { kiln, start } = session(edit);
+    const wi = await start();
+    // Back at work with nothing pending (a resume after another block), and the pull request closes under it.
+    kiln.workflow.update(wi.id, (w) => {
+      w.state = "building";
+    });
+    await kiln.workflow.onPullRequestClosed(wi.pr!.repo, wi.pr!.number);
+    expect(kiln.workflow.get(wi.id)!.state).toBe("building");
+    await kiln.workflow.advance(wi.id);
+    const after = kiln.workflow.get(wi.id)!;
+    expect(after.state).toBe("blocked");
+    expect(after.blockedReason).toMatch(/closed without merging/);
+  });
+
+  it("a reopen clears only the block Kiln set for the close, not another reason with the same words (#56)", async () => {
+    const { kiln, start } = session(edit);
+    const wi = await start();
+    kiln.workflow.park(wi.id, "acme/api#4 was closed without merging upstream; check with the API team");
+    await kiln.workflow.onPullRequestClosed(wi.pr!.repo, wi.pr!.number);
+    await kiln.workflow.onPullRequestReopened(wi.pr!.repo, wi.pr!.number);
+    const after = kiln.workflow.get(wi.id)!;
+    expect(after.state).toBe("blocked");
+    expect(after.blockedReason).toMatch(/check with the API team/);
+  });
+
   it("a forge review from someone the factory takes no follow-ups from does not steer the session", async () => {
     const { kiln, start, turns } = session(edit, "followUpPermission: RUN_CREATOR\n");
     const wi = await start();

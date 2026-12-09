@@ -137,6 +137,8 @@ export type WorkItem = {
   costUsd: number;
   budgetUsd?: number;
   blockedReason?: string;
+  /** Review findings that came while a stage was at work and could not reach it: the build runs again with them once that stage ends. */
+  revisionPending?: { findings: string[]; reviewers: string[] };
   /** Set when Kiln parked the task because a pull request closed without merging: the reason it set, so a reopen clears only that block. */
   blockedForClose?: string;
   /** Where the last restart cut this task off and how many restarts in a row cut it off there. */

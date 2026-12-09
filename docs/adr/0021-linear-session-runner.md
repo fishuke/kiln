@@ -1,6 +1,6 @@
 # ADR-021: Linear session runner: one agent session per issue
 
-Status: Accepted (2026-12-09) · Date: 2026-12-02 · Amends [ADR-009](0009-claude-agent-sdk.md) and [ADR-011](0011-agent-foreman.md) for session work items
+Status: Proposed · Date: 2026-12-02 · Amends [ADR-009](0009-claude-agent-sdk.md) and [ADR-011](0011-agent-foreman.md) for session work items
 
 ## Context
 

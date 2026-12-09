@@ -122,6 +122,13 @@ export class Workflow {
   }
 
   private save(wi: Item): Item {
+    // A stage saves the copy it read when it started: what a review recorded meanwhile is kept, unless this copy clears it.
+    const stored = this.k.store.get<Item>(C.workItems, wi.id);
+    if (stored && stored !== wi) {
+      if (!("revisionPending" in wi) && stored.revisionPending) wi.revisionPending = stored.revisionPending;
+      const reviews = [...new Set([...(stored.handledReviews ?? []), ...(wi.handledReviews ?? [])])];
+      if (reviews.length) wi.handledReviews = reviews.slice(-50);
+    }
     wi.updatedAt = this.k.clock.now().toISOString();
     this.k.store.put(C.workItems, wi);
     return wi;
@@ -457,6 +464,7 @@ export class Workflow {
 
   private async run(id: string) {
     for (let guard = 0; guard < 50; guard++) {
+      this.applyPendingRevision(id);
       const wi = this.get(id);
       if (!wi || !isActive(wi.state) || wi.state === "blocked") return;
       if (wi.retryAt) {
@@ -471,8 +479,27 @@ export class Workflow {
         after.restarts = undefined;
         this.save(after);
       }
-      if (r !== "continue") return;
+      if (r !== "continue" && !this.applyPendingRevision(id)) return;
     }
+  }
+
+  /** Findings that could not reach the stage at work send the task back to build now that it ended (see onReviewSubmitted). */
+  private applyPendingRevision(id: string): boolean {
+    const wi = this.get(id);
+    const pending = wi?.revisionPending;
+    if (!wi || !pending) return false;
+    wi.revisionPending = undefined;
+    const idx = wi.plan?.stages.findIndex((st) => st.kind === "build") ?? -1;
+    if (!isActive(wi.state) || wi.state === "blocked" || idx < 0) {
+      this.save(wi);
+      return false;
+    }
+    for (const g of this.k.gates.list({ workItemId: id, state: "open" })) if (g.kind === "merge") this.k.store.put(C.gates, { ...g, state: "expired", decidedBy: "kiln:revision" });
+    wi.plan!.cursor = idx;
+    wi.review = { verdict: "changes_requested", findings: pending.findings, reviewers: pending.reviewers };
+    this.save(wi);
+    if (wi.state !== "building") this.move(wi, "building", `review from ${pending.reviewers.join(", ")}`);
+    return true;
   }
 
   private resolved(wi: WorkItem): ResolvedFactory {
@@ -2050,20 +2077,25 @@ export class Workflow {
           this.k.audit(by, "work_item.steer_failed", wi.id, { run: live.id, error: err instanceof Error ? err.message : String(err) });
         }
       }
-      await this.revise(wi.id, by, deliver, findings);
+      // The stage at work keeps its course; once it ends, the build runs again with every finding so far.
+      this.update(wi.id, (w) => {
+        const prev = w.revisionPending;
+        w.revisionPending = { findings: prev ? [...prev.findings, deliver] : findings, reviewers: [...new Set([...(prev?.reviewers ?? now.review!.reviewers), by])] };
+      });
+      void this.advance(wi.id);
       return;
     }
     await this.revise(wi.id, by, deliver);
   }
 
   /** Send handed-off work back to the build stage with a person's feedback; false when there is no build stage. */
-  private async revise(id: string, by: string, text: string, findings: string[] = [text]): Promise<boolean> {
+  private async revise(id: string, by: string, text: string): Promise<boolean> {
     const wi = this.get(id)!;
     const idx = wi.plan?.stages.findIndex((s) => s.kind === "build") ?? -1;
     if (idx < 0) return false;
     for (const g of this.k.gates.list({ workItemId: id, state: "open" })) if (g.kind === "merge") this.k.store.put(C.gates, { ...g, state: "expired", decidedBy: "kiln:revision" });
     wi.plan!.cursor = idx;
-    wi.review = { verdict: "changes_requested", findings, reviewers: [...new Set([...(findings.length > 1 ? (wi.review?.reviewers ?? []) : []), by])] };
+    wi.review = { verdict: "changes_requested", findings: [text], reviewers: [by] };
     this.save(wi);
     this.move(wi, "building", `review from ${by}`);
     await this.advance(id);

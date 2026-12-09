@@ -201,17 +201,24 @@ describe("task statuses: no dead ends (#56)", () => {
     expect(builds()).toBe(before + 1);
   });
 
-  it("a review that cannot be told to the build at work sends the task back to build again, and is audited (#56)", async () => {
-    const { kiln, harness, wi, review, finish } = await midBuild();
+  it("a review that cannot be told to the build at work runs the build again once it ends, and is audited (#56)", async () => {
+    const { kiln, harness, wi, builds, before, review, finish } = await midBuild();
     kiln.runs.steer = async () => {
       throw new Error("run ended");
     };
-    const call = review("- a.ts:5: use a constant", "ada", "20");
-    await finish();
-    await call;
-    await kiln.workflow.advance(wi.id);
+    await review("- a.ts:5: use a constant", "ada", "20");
     expect(kiln.auditLog().find((a) => a.action === "work_item.steer_failed")).toMatchObject({ target: wi.id });
-    expect(harness.started.some((h) => h.prompt.includes("a.ts:5: use a constant"))).toBe(true);
+    expect(kiln.workflow.get(wi.id)!.revisionPending?.findings).toEqual(["changes requested", "- a.ts:5: use a constant"]);
+    await finish();
+    await kiln.workflow.advance(wi.id);
+    // The held build, then one more for the findings it could not hear.
+    expect(builds()).toBe(before + 2);
+    const buildRuns = kiln.runs.list({ workItemId: wi.id }).filter((r) => r.stage === "build");
+    const last = harness.started.filter((h) => h.prompt.includes("Implement the change")).at(-1)!;
+    expect(buildRuns.length).toBe(before + 2);
+    expect(last.prompt).toContain("- a.ts:5: use a constant");
+    expect(last.prompt).toContain("- changes requested");
+    expect(kiln.workflow.get(wi.id)!.revisionPending).toBeUndefined();
   });
 
   it("a reopened pull request puts the task back to waiting for its merge, and a second close parks it again", async () => {

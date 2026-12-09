@@ -357,7 +357,6 @@ function appForge(apps: () => HttpGitHubAppAuth[], hosts: { baseUrl: string; web
   });
 }
 
-/** A whole number above zero from an environment variable, else undefined (the engine's default). */
 /** KILN_RESTART_RESUMES: a whole number, 0 or more; unset or empty keeps the default. Anything else stops startup. */
 export function restartResumes(value: string | undefined): number | undefined {
   if (value === undefined || value.trim() === "") return undefined;
@@ -366,6 +365,7 @@ export function restartResumes(value: string | undefined): number | undefined {
   return n;
 }
 
+/** A whole number above zero from an environment variable, else undefined (the engine's default). */
 function positiveInt(value: string | undefined): number | undefined {
   const n = Number(value);
   return Number.isInteger(n) && n > 0 ? n : undefined;

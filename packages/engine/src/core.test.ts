@@ -153,6 +153,18 @@ describe("recovering after a restart", () => {
     expect(restarted.auditLog().filter((a) => a.action === "work_item.resumed_after_restart")).toMatchObject([{ actor: "kiln:restart", target: wi.id, details: { at: "stage review", count: 1 } }]);
   });
 
+  it("counts afresh after a restart cut off the last stage and it then finished", async () => {
+    const { kiln } = createTestKiln({ preview: false });
+    const wi = await kiln.workflow.create({ factory: "webapp", title: "Save room lists", body: "- whitelist", source: { provider: "api" }, requester: "a@acme.test" });
+    const plan = { mode: "foreman", cursor: 0, stages: [{ id: "handoff", kind: "handoff", action: "handoff" }] };
+    kiln.store.put(C.workItems, { ...kiln.workflow.get(wi.id)!, state: "building", plan, triage: { kind: "feature", size: "s" } });
+    const { kiln: restarted } = createTestKiln({ preview: false, store: kiln.store });
+    expect(restarted.recoverInterrupted().resumed).toEqual([wi.id]);
+    await waitFor(restarted, wi.id, ["handed_off"]);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(restarted.workflow.get(wi.id)?.restarts).toBeUndefined();
+  });
+
   it("with restartResumes 0, always stops as before", async () => {
     const { kiln } = createTestKiln({ preview: false });
     const wi = await kiln.workflow.create({ factory: "webapp", title: "Save room lists", body: "- whitelist", source: { provider: "api" }, requester: "a@acme.test" });

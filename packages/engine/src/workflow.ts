@@ -460,9 +460,9 @@ export class Workflow {
         this.save(wi);
       }
       const r = await this.step(wi);
-      // The stage finished: a restart from here on counts afresh.
+      // The stage finished or now waits: a restart from here on counts afresh.
       const after = this.get(id);
-      if (r === "continue" && after?.restarts) {
+      if (after?.restarts) {
         after.restarts = undefined;
         this.save(after);
       }
@@ -1043,8 +1043,7 @@ export class Workflow {
   }
 
   private async triage(wi: Item, stage: PlanStage): Promise<StepResult> {
-    // Already triaging: a restart cut the stage off and it runs again.
-    if (wi.state !== "triaging") wi = this.move(wi, "triaging", "triage started");
+    wi = this.move(wi, "triaging", "triage started");
     const r = this.resolved(wi);
     const recent = this.k.tracker ? (await this.k.tracker.listRecent(20).catch(() => [])).map((i) => `${i.key}: ${i.title}`) : [];
     const outcome = await runDecision("triage", r.parsed.decisions.triage ?? BUILTIN_DECISIONS.triage!, { title: wi.title, body: wi.body, recent_titles: recent }, this.k.decide);
@@ -1501,7 +1500,7 @@ export class Workflow {
   }
 
   private async review(wi: Item, stage: PlanStage): Promise<StepResult> {
-    if (wi.state !== "reviewing") wi = this.move(wi, "reviewing", "review started");
+    wi = this.move(wi, "reviewing", "review started");
     const r = this.resolved(wi);
     const riskState = await this.diffSummary(wi);
     const risk = await runDecision("review-risk", r.parsed.decisions["review-risk"] ?? BUILTIN_DECISIONS["review-risk"]!, riskState, this.k.decide);

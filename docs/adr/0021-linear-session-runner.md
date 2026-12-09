@@ -1,6 +1,6 @@
 # ADR-021: Linear session runner: one agent session per issue
 
-Status: Accepted · Date: 2026-12-02 (accepted 2026-12-09 by the owner) · Amends [ADR-009](0009-claude-agent-sdk.md) and [ADR-011](0011-agent-foreman.md) for session work items, and [ADR-018](0018-per-sandbox-egress-rules.md) for open egress
+Status: Accepted · Date: 2026-12-02 (accepted 2026-12-09 by the owner, fishuke, in [fishuke/kiln#60](https://github.com/fishuke/kiln/pull/60)) · Amends [ADR-009](0009-claude-agent-sdk.md) and [ADR-011](0011-agent-foreman.md) for session work items, and [ADR-018](0018-per-sandbox-egress-rules.md) for open egress
 
 ## Context
 
@@ -35,10 +35,9 @@ Everything else Kiln enforces stays the same:
 - budgets apply,
 - agents never merge or approve (ADR-008).
 
-ADR-016, ADR-017 and ADR-018 are still Proposed. The points above follow them as they stand, and change if they change.
-
 ## Consequences
 
+- The sandbox, guard and egress points above rest on ADR-016, ADR-017 and ADR-018, which are still Proposed. They follow those ADRs as they stand, and change if they change.
 - ADR-011's foreman does not run for session work items; foreman factories are unchanged.
 - ADR-009's "permission callbacks for later work (#3)" is this ADR's question path.
 - A sandbox that stays alive costs memory while a session waits. The factory's idle limit (default 24 hours) bounds it. After the limit, the next reply starts cold from the conversation so far, as follow-ups do today.

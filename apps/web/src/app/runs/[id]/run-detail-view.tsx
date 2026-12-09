@@ -241,7 +241,7 @@ function AgentSwitcher({ model }: { model: RunDetailModel }) {
         {model.root && (
           <DropdownMenuItem className="h-10 gap-2 px-2" render={<Link href={`/runs/${model.root.id}`} />}>
             <StatusSquare status={model.root.status} size={20} />
-            <AgentIcon agent="foreman" />
+            <AgentIcon agent={model.root.agent} />
             <span className="truncate">{model.root.title}</span>
           </DropdownMenuItem>
         )}
@@ -400,9 +400,15 @@ function RunActionsMenu({
                 Hand back to the factory
               </DropdownMenuItem>
               {wi.state === "handed_off" && (
-                <DropdownMenuItem className="h-9 px-2" onClick={() => act(() => confirmLanded(wi.id), "Marked as landed")}>
+                <DropdownMenuItem className="h-9 px-2" onClick={() => act(() => confirmLanded(wi.id), wi.openPr ? "Marked as landed" : "Marked as done")}>
                   <Award className="text-muted-foreground" />
-                  Confirm it landed
+                  {wi.openPr ? "Confirm it landed" : "Mark done"}
+                </DropdownMenuItem>
+              )}
+              {wi.state === "handed_off" && (
+                <DropdownMenuItem className="h-9 px-2" onClick={() => act(() => stopRun({ id: wi.id, isWorkItem: true }), "Task cancelled")}>
+                  <Square className="text-muted-foreground" />
+                  Cancel task
                 </DropdownMenuItem>
               )}
             </>

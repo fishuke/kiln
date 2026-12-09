@@ -45,8 +45,8 @@ export function Section({ title, description, action, children }: { title: strin
   );
 }
 
-export function StateBadge({ state }: { state: string }) {
-  return <span className={cn("inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium whitespace-nowrap", stateTone(state))}>{stateLabel(state)}</span>;
+export function StateBadge({ state, pr }: { state: string; pr?: { mergedAt?: string; closedAt?: string } }) {
+  return <span className={cn("inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium whitespace-nowrap", stateTone(state))}>{stateLabel(state, pr)}</span>;
 }
 
 export function Stat({ label, value, hint }: { label: string; value: React.ReactNode; hint?: React.ReactNode }) {

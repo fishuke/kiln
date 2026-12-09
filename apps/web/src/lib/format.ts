@@ -45,14 +45,16 @@ const LABELS: Record<string, string> = {
   building: "Building",
   reviewing: "Reviewing",
   awaiting_preview: "Preview",
-  handed_off: "Ready to merge",
-  complete: "Complete",
-  blocked: "Blocked",
+  handed_off: "To merge",
+  complete: "Done",
+  blocked: "Needs you",
   cancelled: "Cancelled",
   failed: "Failed",
 };
 
-export function stateLabel(state: string): string {
+/** A state's label. Handed off is "To merge" only with an open pull request; without one the work was answered. */
+export function stateLabel(state: string, pr?: { mergedAt?: string; closedAt?: string }): string {
+  if (state === "handed_off" && (!pr || pr.mergedAt || pr.closedAt)) return "Answered";
   return LABELS[state] ?? state;
 }
 

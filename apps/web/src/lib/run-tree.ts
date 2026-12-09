@@ -7,10 +7,23 @@ import { planView, type PlanLike, type TaskLike } from "./run-plan";
  * Pure functions only: the page and the tests share them.
  */
 
-/** `awaiting_merge` is a task handed off with a pull request: the agents are done, a person still has to merge. */
-export type RunStatus = "running" | "awaiting_merge" | "complete" | "failed" | "blocked" | "cancelled";
-export const RUN_STATUSES: RunStatus[] = ["running", "awaiting_merge", "complete", "failed", "blocked", "cancelled"];
-export const STATUS_LABEL: Record<RunStatus, string> = { running: "Running", awaiting_merge: "Awaiting merge", complete: "Complete", failed: "Failed", blocked: "Blocked", cancelled: "Cancelled" };
+/**
+ * `awaiting_merge`: handed off with an open pull request; the agents are done and a person still has to merge.
+ * `answered`: handed off with nothing to merge (a question answered, a session waiting for its next message); a reply
+ * continues it, and a person marks it done.
+ */
+export type RunStatus = "running" | "awaiting_merge" | "answered" | "complete" | "failed" | "blocked" | "cancelled";
+export const RUN_STATUSES: RunStatus[] = ["running", "awaiting_merge", "answered", "blocked", "failed", "complete", "cancelled"];
+/** The one label of each status, wherever it shows. */
+export const STATUS_LABEL: Record<RunStatus, string> = { running: "Running", awaiting_merge: "To merge", answered: "Answered", complete: "Done", failed: "Failed", blocked: "Needs you", cancelled: "Cancelled" };
+
+/** A work item's pull request as the web sees it. */
+export type PrLike = { repo: string; number: number; url: string; mergedAt?: string; closedAt?: string };
+
+/** A pull request that is still open: something to merge. */
+export function isOpenPr(pr: Pick<PrLike, "mergedAt" | "closedAt"> | undefined): boolean {
+  return Boolean(pr && !pr.mergedAt && !pr.closedAt);
+}
 
 export type ArtifactLike = { kind: string; name: string; url: string; key?: string; contentType?: string };
 
@@ -21,7 +34,7 @@ export type WorkItemLike = {
   state: string;
   source: { provider: string; url?: string };
   requester: string;
-  pr?: { repo: string; number: number; url: string };
+  pr?: PrLike;
   previewUrl?: string;
   costUsd: number;
   createdAt: string;
@@ -88,13 +101,27 @@ export function canCancel(row: Pick<RunRow, "status">): boolean {
 const RUNNING_STATES = ["received", "triaging", "planning", "building", "reviewing"];
 const WAITING_STATES = ["awaiting_spec", "awaiting_preview", "blocked"];
 
-export function workItemStatus(state: string): RunStatus {
+/** A task's status: handed off means "to merge" only while its pull request is open. */
+export function workItemStatus(state: string, pr?: Pick<PrLike, "mergedAt" | "closedAt">): RunStatus {
   if (RUNNING_STATES.includes(state)) return "running";
   if (WAITING_STATES.includes(state)) return "blocked";
-  if (state === "handed_off") return "awaiting_merge";
+  if (state === "handed_off") return isOpenPr(pr) ? "awaiting_merge" : "answered";
   if (state === "failed") return "failed";
   if (state === "cancelled") return "cancelled";
   return "complete";
+}
+
+/** Why a task waits, next to its status. */
+export function workItemStatusNote(wi: Pick<WorkItemLike, "state" | "blockedReason" | "pr">): string | undefined {
+  if (wi.blockedReason && wi.state === "blocked") return wi.blockedReason;
+  if (wi.state !== "handed_off") return undefined;
+  if (wi.pr && isOpenPr(wi.pr)) return `Waiting for ${wi.pr.repo}#${wi.pr.number} to merge`;
+  return "Reply to continue, or mark it done";
+}
+
+/** Who works a task: a session's own agent (no foreman runs in one), otherwise the foreman. */
+export function workItemAgent(wi: { plan?: PlanLike }): string {
+  return wi.plan?.mode === "session" ? (wi.plan.stages[0]?.agent ?? "foreman") : "foreman";
 }
 
 export function runStatus(status: string): RunStatus {
@@ -270,11 +297,11 @@ export function buildRunRows(workItems: WorkItemLike[], runs: RunLike[]): RunRow
       id: wi.id,
       href: `/runs/${wi.id}`,
       title: wi.title,
-      status: workItemStatus(wi.state),
-      ...(wi.blockedReason ? { statusNote: wi.blockedReason } : wi.state === "handed_off" && wi.pr ? { statusNote: `Waiting for ${wi.pr.repo}#${wi.pr.number} to merge` } : {}),
+      status: workItemStatus(wi.state, wi.pr),
+      ...(workItemStatusNote(wi) ? { statusNote: workItemStatusNote(wi) } : {}),
       ...(plan ? { progress: `${plan.current ? `${plan.current} · ` : ""}${plan.done}/${plan.total}` } : {}),
       factory: wi.factory,
-      agent: "foreman",
+      agent: workItemAgent(wi),
       source: wi.source.provider,
       creator: wi.requester,
       createdAt: wi.createdAt,
@@ -373,7 +400,7 @@ export function sortRows(rows: RunRow[], key: SortKey, dir: "asc" | "desc"): Run
 const list = (v: string | null | undefined) => (v ? v.split(",").filter(Boolean) : undefined);
 
 /** Statuses the default view shows: finished work (Complete, Cancelled) is hidden until asked for. */
-export const DEFAULT_STATUSES: RunStatus[] = ["running", "awaiting_merge", "failed", "blocked"];
+export const DEFAULT_STATUSES: RunStatus[] = ["running", "awaiting_merge", "answered", "failed", "blocked"];
 
 /** Reads the Runs filters from the URL. With no parameters at all, "My runs" and the active statuses are on. */
 export function parseRunFilters(sp: URLSearchParams | Record<string, string | string[] | undefined>): RunFilters {

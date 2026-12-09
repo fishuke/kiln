@@ -4,7 +4,8 @@
  */
 import { stepTitle } from "./run-tree";
 import type { PlanView } from "./run-plan";
-import { agentDisplayName, runStatus, runTitle, workItemStatus, type ArtifactLike, type RunLike, type RunStatus } from "./run-tree";
+import { agentDisplayName, runStatus, runTitle, workItemAgent, workItemStatus, type ArtifactLike, type PrLike, type RunLike, type RunStatus } from "./run-tree";
+import type { PlanLike } from "./run-plan";
 
 export type AttachmentLike = { key: string; name: string; contentType: string; size: number };
 export type EventLike = { seq: number; at: string; type: string; text?: string; data?: unknown };
@@ -220,13 +221,13 @@ export function agentTree(input: RunLike[], workItemTitle?: string): AgentNode[]
   return runs.filter((r) => !r.parentRunId || !ids.has(r.parentRunId)).map(node);
 }
 
-export function workItemNode(wi: { id: string; title: string; state: string; createdAt: string; completedAt?: string; updatedAt: string; costUsd: number }, runs: RunLike[]): AgentNode {
-  const status = workItemStatus(wi.state);
+export function workItemNode(wi: { id: string; title: string; state: string; createdAt: string; completedAt?: string; updatedAt: string; costUsd: number; pr?: PrLike; plan?: PlanLike }, runs: RunLike[]): AgentNode {
+  const status = workItemStatus(wi.state, wi.pr);
   return {
     id: wi.id,
     href: `/runs/${wi.id}`,
     title: wi.title,
-    agent: "foreman",
+    agent: workItemAgent(wi),
     status,
     startedAt: wi.createdAt,
     finishedAt: status === "running" ? undefined : (wi.completedAt ?? wi.updatedAt),

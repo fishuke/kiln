@@ -4,7 +4,7 @@ import type { Run, Score, WorkItemDetail } from "@kiln/sdk-ts";
 import { api, safe } from "@/lib/kiln";
 import { agentLabel, agentTree, collectArtifacts, runTranscript, workItemNode, workItemTranscript, type GateView } from "@/lib/run-detail";
 import { planView, type PlanLike } from "@/lib/run-plan";
-import { runSource, runStatus, runTitle, workItemStatus } from "@/lib/run-tree";
+import { isOpenPr, runSource, runStatus, runTitle, workItemAgent, workItemStatus } from "@/lib/run-tree";
 import type { RunDetailModel } from "./model";
 import { RunDetailView } from "./run-detail-view";
 
@@ -70,10 +70,14 @@ function specView(wi: WorkItemDetail): RunDetailModel["spec"] {
 }
 
 async function workItemModel(wi: WorkItemDetail, factories: { id: string; name: string }[]): Promise<RunDetailModel> {
-  const status = workItemStatus(wi.state);
+  const status = workItemStatus(wi.state, wi.pr);
   const gates = wi.gates.map(gateView);
   const runs = wi.runs;
-  const root = workItemNode(wi, runs);
+  // The API returns the engine's plan on the work item; the SDK type does not name it.
+  const wiPlan = (wi as { plan?: PlanLike }).plan;
+  const root = workItemNode({ ...wi, plan: wiPlan }, runs);
+  // A session's own agent works it; no foreman runs there.
+  const agent = workItemAgent({ plan: wiPlan });
   const liveRun = runs.find((r) => r.status === "running");
   // What running subagents are doing right now, shown under their rows.
   const running = runs.filter((r) => r.status === "running");
@@ -82,16 +86,15 @@ async function workItemModel(wi: WorkItemDetail, factories: { id: string; name: 
   const turnRuns = runs.filter((r) => r.stage === "foreman").slice(-40);
   const turns = Object.fromEntries(await Promise.all(turnRuns.map(async (r) => [r.id, runTranscript(await safe(() => api.runEvents(r.id), []))] as const)));
   const fname = factoryName(factories, wi.factory);
-  // The API returns the engine's plan on the work item; the SDK type does not name it.
-  const plan = planView({ state: wi.state, plan: (wi as { plan?: PlanLike }).plan, blockedReason: wi.blockedReason, runs: runs.filter((r) => r.stage !== "foreman"), openGates: gates.filter((g) => g.state === "open"), tasks: wi.tasks });
-  const usage = [{ label: `Foreman · ${wi.title}`, costUsd: Math.max(0, wi.costUsd - runs.reduce((n, r) => n + r.costUsd, 0)) }, ...runs.map((r) => ({ label: `${cap(r.agent)} · ${runTitle(r, wi.title)}`, costUsd: r.costUsd }))].filter((u, i) => i > 0 || u.costUsd > 0);
+  const plan = planView({ state: wi.state, plan: wiPlan, blockedReason: wi.blockedReason, runs: runs.filter((r) => r.stage !== "foreman"), openGates: gates.filter((g) => g.state === "open"), tasks: wi.tasks });
+  const usage = [{ label: `${agent === "foreman" ? "Foreman" : cap(agent)} · ${wi.title}`, costUsd: Math.max(0, wi.costUsd - runs.reduce((n, r) => n + r.costUsd, 0)) }, ...runs.map((r) => ({ label: `${cap(r.agent)} · ${runTitle(r, wi.title)}`, costUsd: r.costUsd }))].filter((u, i) => i > 0 || u.costUsd > 0);
   return {
     id: wi.id,
     isWorkItem: true,
     title: wi.title,
     factory: { id: wi.factory, name: fname },
-    agent: "foreman",
-    agentLabel: agentLabel("foreman", fname),
+    agent,
+    agentLabel: agentLabel(agent, fname),
     status,
     live: status === "running" || Boolean(liveRun),
     subagents: root.children.map((c) => ({ id: c.id, title: c.title, agent: c.agent, status: c.status })),
@@ -124,8 +127,9 @@ async function workItemModel(wi: WorkItemDetail, factories: { id: string; name: 
     triage: wi.triage,
     openGates: gates.filter((g) => g.state === "open"),
     plan,
-    workItem: { id: wi.id, state: wi.state, blockedReason: wi.blockedReason, branch: wi.branch, prUrl: wi.pr?.url, previewUrl: wi.previewUrl },
-    runActions: { canStop: !["complete", "cancelled", "failed"].includes(wi.state), canPause: false, canResume: false, canReplay: false, canBenchmark: false },
+    workItem: { id: wi.id, state: wi.state, blockedReason: wi.blockedReason, branch: wi.branch, prUrl: wi.pr?.url, openPr: isOpenPr(wi.pr), previewUrl: wi.previewUrl },
+    // Stop is for work in flight; a task that waits for a person is marked done or cancelled from the menu.
+    runActions: { canStop: status === "running" || status === "blocked" || Boolean(liveRun), canPause: false, canResume: false, canReplay: false, canBenchmark: false },
     streamRunId: liveRun?.id,
   };
 }
@@ -148,7 +152,7 @@ async function runModel(run: RunWithLive, wi: WorkItemDetail | null, factories: 
     agentLabel: agentLabel(run.agent, fname),
     status,
     live: run.live || run.status === "running",
-    root: wi ? { id: wi.id, title: wi.title, agent: "foreman", status: workItemStatus(wi.state) } : undefined,
+    root: wi ? { id: wi.id, title: wi.title, agent: workItemAgent(wi as { plan?: PlanLike }), status: workItemStatus(wi.state, wi.pr) } : undefined,
     subagents: children.map((c) => ({ id: c.id, title: c.title, agent: c.agent, status: c.status })),
     transcript: runTranscript(events, { prompt: run.startState.prompt, promptFrom: wi ? "Foreman" : (run.createdBy ?? "Kiln"), startedAt: run.startedAt }),
     tree,

@@ -298,8 +298,8 @@ function RunTreeRow({ row, depth, expanded, onToggle, onCancel }: { row: RunRow;
 }
 
 /** A task's status in words; "Needs you" because a blocked task waits on a person. */
-const ROOT_STATUS_LABEL: Record<RunStatus, string> = { running: "Running", awaiting_merge: "To merge", blocked: "Needs you", failed: "Failed", complete: "Done", cancelled: "Cancelled" };
-const STATUS_TEXT: Record<RunStatus, string> = { running: "text-violet-600 dark:text-violet-400", awaiting_merge: "text-sky-600 dark:text-sky-400", blocked: "text-orange-600 dark:text-orange-400", failed: "text-pink-600 dark:text-pink-400", complete: "text-emerald-600 dark:text-emerald-400", cancelled: "text-muted-foreground" };
+const ROOT_STATUS_LABEL: Record<RunStatus, string> = STATUS_LABEL;
+const STATUS_TEXT: Record<RunStatus, string> = { running: "text-violet-600 dark:text-violet-400", awaiting_merge: "text-sky-600 dark:text-sky-400", answered: "text-teal-600 dark:text-teal-400", blocked: "text-orange-600 dark:text-orange-400", failed: "text-pink-600 dark:text-pink-400", complete: "text-emerald-600 dark:text-emerald-400", cancelled: "text-muted-foreground" };
 
 function SortMenu({ sort, dir, onChange }: { sort: SortKey; dir: "asc" | "desc"; onChange: (s: SortKey, d: "asc" | "desc") => void }) {
   return (

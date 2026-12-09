@@ -71,6 +71,24 @@ Three more states sit beside the main path:
 
 Every transition emits a `work_item.stage_changed` event with `from`, `to` and a reason.
 
+## Statuses in the web app
+
+The Runs list, the task page and the state pills show each task with one status:
+
+| Status | States | Meaning |
+| --- | --- | --- |
+| Running | received, triaging, planning, building, reviewing | The agents are working. |
+| Needs you | awaiting_spec, awaiting_preview, blocked | A gate waits for a person, or the task is parked. The reason shows next to the status. |
+| To merge | handed_off, with an open pull request | The agents are done. A person reviews and merges the pull request. |
+| Answered | handed_off, with no open pull request | The agent answered or checked something without changing code, or a session waits for its next message. A reply continues it. **Mark done** in the task menu completes it. |
+| Done | complete | Merged, or confirmed by a person. |
+| Cancelled | cancelled | A person cancelled it, or it was folded into another task. |
+| Failed | failed | The work cannot continue. |
+
+A session task shows its agent in the header, not the foreman: no foreman runs in a session. Stop is offered while work runs. A task that waits for a person is marked done, or cancelled, from the task menu.
+
+In a session, a message from any channel (the web, Slack, Linear, a review in Kiln or on the pull request) starts the next turn. A session that Kiln parked, for example after a restart, continues on a message or on **Retry**.
+
 ## Where people decide
 
 The factory pauses at gates. Each gate appears in the [inbox](../management/inbox.md) and in the source thread.
@@ -89,6 +107,8 @@ Rejecting a spec sends the item back to the spec stage with your feedback. Rejec
 The factory never merges. A run token can push only `kiln/*` branches and cannot approve or merge. Your branch protection and reviewers do the rest. When the pull request merges, GitHub's `pull_request` webhook completes the work item. **Approve** on the merge gate instead marks it complete by human confirmation. **Request changes** on the merge gate, or a follow-up message while the work waits for its merge, sends your note to the agents: the work goes back to the build stage and returns with an updated pull request and a new merge gate. A linked Linear or Jira issue moves to its done state.
 
 New review comments on a handed-off pull request (any review that is not an approval) send the item back to build with the comments as findings.
+
+A pull request closed without merging leaves nothing to merge, so the item moves to `blocked` with the reason. Reopen the pull request and retry, send a message to continue, or cancel the item.
 
 ## Related pages
 

@@ -19,7 +19,7 @@ export type ReviewModel = {
   id: string;
   title: string;
   state: string;
-  pr?: { repo: string; number: number; url: string; additions?: number; deletions?: number; changedFiles?: number };
+  pr?: { repo: string; number: number; url: string; additions?: number; deletions?: number; changedFiles?: number; mergedAt?: string; closedAt?: string };
   wrong?: string;
   proof: Proof;
   checks: CheckLine[];

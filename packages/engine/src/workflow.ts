@@ -286,6 +286,11 @@ export class Workflow {
       await this.k.gates.decide(question.id, { decision: "answer", answer: input.text, by: input.by, via: input.via ?? "web" });
       return this.get(id)!;
     }
+    // A session's follow-up, from any channel, is its next turn (ADR-021).
+    if (this.isSession(wi) && !input.fromRun && isActive(wi.state)) {
+      await this.sessionMessage(id, input.by, input.text, input.via ?? "web", attachments);
+      return this.get(id)!;
+    }
     this.addMessage(id, input.by, input.text, attachments);
     // The factory's "Who can send follow-ups" setting: anyone else's message is kept but does not steer the task.
     if (!input.fromRun && !this.k.runs.mayFollowUpTask(wi, input.by)) {
@@ -313,6 +318,12 @@ export class Workflow {
       if (g.kind === "question" && !g.command) this.k.store.put(C.gates, { ...g, state: "expired", decision: "retry", decidedBy: by, decidedVia: "web", decidedAt: now });
     this.touch(id, by, `retried by ${by}`);
     this.k.audit(by, "work_item.retry", id);
+    // A session has no stage to run again: its next turn picks up where the last one stopped.
+    if (this.isSession(wi)) {
+      const fresh = this.get(id) as Item;
+      fresh.session = { ...(fresh.session ?? { turns: 1, pending: [] }), pending: [...(fresh.session?.pending ?? []), { by, text: "Continue where you stopped." }] };
+      this.save(fresh);
+    }
     void this.resume(id, `retried by ${by}`);
     return this.get(id)!;
   }
@@ -1565,7 +1576,11 @@ export class Workflow {
   private async sessionTurn(wi: Item): Promise<StepResult> {
     const s: SessionState = wi.session ?? { turns: 0, pending: [] };
     const first = s.turns === 0;
-    if (!first && !s.pending.length) return "done";
+    if (!first && !s.pending.length) {
+      // Nothing new to work on: the task waits for the person, not in building.
+      if (wi.state === "building") this.move(wi, "handed_off", "nothing to continue");
+      return "done";
+    }
     const messages = s.pending.map((m) => `${m.by}: ${m.text}`).join("\n\n");
     // Without the kept sandbox (a restart, the idle limit) Claude starts over: it gets the request and everything since.
     const cold = [this.briefing(wi), "", "This continues earlier work on this branch; the conversation so far is above.", "", "New:", messages].join("\n");
@@ -1618,10 +1633,10 @@ export class Workflow {
   }
 
   /** A person's message in a session: fed into the running turn, or the next turn's request. */
-  async sessionMessage(id: string, by: string, text: string, via = "web") {
+  async sessionMessage(id: string, by: string, text: string, via = "web", attachments: Attachment[] = []) {
     const wi = this.get(id) as Item | undefined;
     if (!wi || !this.isSession(wi) || !isActive(wi.state)) return;
-    this.addMessage(id, by, text);
+    this.addMessage(id, by, text, attachments);
     if (!this.k.runs.mayFollowUpTask(wi, by)) {
       this.k.audit(by, "work_item.followup_declined", id, { via });
       return;
@@ -1636,8 +1651,14 @@ export class Workflow {
       }
     }
     const fresh = this.get(id) as Item;
-    fresh.session = { ...(fresh.session ?? { turns: 1, pending: [] }), pending: [...(fresh.session?.pending ?? []), { by, text }] };
+    const files = attachments.length ? `\n(attached ${attachments.map((a) => a.name).join(", ")})` : "";
+    fresh.session = { ...(fresh.session ?? { turns: 1, pending: [] }), pending: [...(fresh.session?.pending ?? []), { by, text: `${text}${files}` }] };
     this.save(fresh);
+    // A parked session (a restart, a failed turn) goes back to work on the message.
+    if (fresh.state === "blocked") {
+      fresh.blockedReason = undefined;
+      this.move(fresh, "handed_off", `continued by ${by}`);
+    }
     void this.advance(id);
   }
 
@@ -1811,16 +1832,29 @@ export class Workflow {
     return this.complete(wi.id, { by: "merge", ref: (wi.prs ?? []).length > 1 ? (wi.prs ?? []).map((p) => `${p.repo}#${p.number}`).join(", ") : ref });
   }
 
-  /** A pull request of a change set was closed without merging: the work item is flagged for a person. */
+  /**
+   * A pull request was closed without merging: nothing is left to merge, so the work item needs a person instead of
+   * waiting for a merge. A change set cannot ship as a whole without it either.
+   */
   async onPullRequestClosed(repo: string, number: number) {
     const wi = this.byPullRequest(repo, number);
-    if (!wi || wi.state === "complete" || (wi.prs ?? []).length < 2) return wi;
-    upsertPr(wi, { ...prFor(wi, repo)!, closedAt: this.k.clock.now().toISOString() });
-    wi.blockedReason = `${repo}#${number} was closed without merging; the change set cannot ship as a whole`;
+    if (!wi || !isActive(wi.state)) return wi;
+    const prev = prFor(wi, repo);
+    if (!prev || prev.mergedAt || prev.closedAt) return wi;
+    upsertPr(wi, { ...prev, closedAt: this.k.clock.now().toISOString() });
+    const set = (wi.prs ?? []).length > 1;
+    const reason = set
+      ? `${repo}#${number} was closed without merging; the change set cannot ship as a whole`
+      : `${repo}#${number} was closed without merging. Reopen it and retry, send a message to continue, or cancel the task.`;
     this.say(wi, "kiln", "system", `${repo}#${number} was closed without merging. Reopen it, or tell me how to continue.`);
     this.save(wi);
+    for (const g of this.k.gates.list({ workItemId: wi.id, state: "open" })) if (g.kind === "merge") this.k.store.put(C.gates, { ...g, state: "expired", decidedBy: "forge:closed" });
+    if (wi.state === "blocked") this.update(wi.id, (w) => {
+      w.blockedReason = reason;
+    });
+    else this.park(wi.id, reason);
     await this.k.notify(wi, `${repo}#${number} was closed; "${wi.title}" needs a person.`);
-    return wi;
+    return this.get(wi.id);
   }
 
   /** What a spec retry can run on: the spec agent, its harness and configured model, the factory's routers and the model that wrote the spec. */
@@ -1893,6 +1927,13 @@ export class Workflow {
     if (!wi || !isActive(wi.state)) return;
     const key = `${by}:${body.trim()}`;
     if (wi.handledReviews?.includes(key)) return;
+    if (this.isSession(wi)) {
+      this.update(wi.id, (w) => {
+        w.handledReviews = [...(w.handledReviews ?? []), key].slice(-50);
+      });
+      await this.sessionMessage(wi.id, by, `Pull request review: ${text}`, "kiln");
+      return;
+    }
     this.addMessage(wi.id, by, text);
     const fresh = this.get(wi.id)!;
     fresh.handledReviews = [...(fresh.handledReviews ?? []), key].slice(-50);

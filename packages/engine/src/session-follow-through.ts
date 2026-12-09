@@ -18,6 +18,10 @@ export const POST_MERGE_WATCH_MS = 45 * 60_000;
 /** A failure is reported while other checks still run only after this long, so a stuck check cannot hold it back. */
 export const CI_SETTLE_MS = 15 * 60_000;
 
+/**
+ * Conclusions that wake the agent. `cancelled` is left out on purpose, as Atlas did: a check is usually cancelled
+ * because a newer push superseded it or a person stopped it, and that is not a failure for the agent to fix.
+ */
 const FAILED = new Set(["failure", "timed_out", "action_required", "startup_failure", "error"]);
 const RUNNING = new Set(["queued", "in_progress", "pending", "waiting", "requested", "expected"]);
 
@@ -94,7 +98,14 @@ export class SessionFollowThrough {
     const checks = await forge.checks(repo, pr.mergeSha);
     const failed = checks.runs.filter((r) => FAILED.has(r.conclusion));
     // Right after a merge the commit often has no checks yet: no checks is not a pass, so keep watching.
-    if (!checks.runs.length || checks.runs.some((r) => RUNNING.has(r.conclusion))) return undefined;
+    if (!checks.runs.length) return undefined;
+    // A failure while other checks still run waits for them, but not past the settle time, so a stuck check cannot hide it.
+    if (checks.runs.some((r) => RUNNING.has(r.conclusion))) {
+      if (!failed.length) return undefined;
+      journal.seen[key] ??= this.k.clock.now().toISOString();
+      if (this.k.clock.now().getTime() - Date.parse(journal.seen[key]!) < CI_SETTLE_MS) return undefined;
+    }
+    delete journal.seen[key];
     journal.sent.push(key);
     if (!failed.length) return "post_merge_passed";
     // Saved before the fix starts, so a later failure in this check cannot start a second one.
@@ -136,6 +147,7 @@ export class SessionFollowThrough {
     if ((journal.attempts[prKey] ?? 0) >= FOLLOW_THROUGH_ATTEMPTS) {
       if (journal.gaveUp.includes(prKey)) return undefined;
       journal.gaveUp.push(prKey);
+      this.k.store.put(C.followThrough, journal);
       await this.k.notify(wi, `${pr.url} still ${what} after ${FOLLOW_THROUGH_ATTEMPTS} automatic attempts. It needs a person.`);
       return "attempts_exhausted";
     }
@@ -143,6 +155,8 @@ export class SessionFollowThrough {
     if (!sent) return undefined;
     journal.sent.push(key);
     journal.attempts[prKey] = (journal.attempts[prKey] ?? 0) + 1;
+    // Saved at once: the agent is already woken, so an error after this must not send the notice again.
+    this.k.store.put(C.followThrough, journal);
     this.k.audit("kiln", `session.${kind}`, wi.id, { pr: `${pr.repo}#${pr.number}`, head: pr.headSha, base: pr.baseSha, attempt: journal.attempts[prKey] });
     await this.k.notify(wi, `${pr.url} ${what}. I'm merging ${pr.base} in.`);
     return kind;
@@ -162,6 +176,7 @@ export class SessionFollowThrough {
     if ((journal.attempts[prKey] ?? 0) >= FOLLOW_THROUGH_ATTEMPTS) {
       if (journal.gaveUp.includes(prKey)) return undefined;
       journal.gaveUp.push(prKey);
+      this.k.store.put(C.followThrough, journal);
       await this.k.notify(wi, `CI still fails on ${pr.url} after ${FOLLOW_THROUGH_ATTEMPTS} automatic fix attempts (${names(failed)}). It needs a person.`);
       return "attempts_exhausted";
     }
@@ -170,6 +185,7 @@ export class SessionFollowThrough {
     journal.sent.push(key);
     delete journal.seen[key];
     journal.attempts[prKey] = (journal.attempts[prKey] ?? 0) + 1;
+    this.k.store.put(C.followThrough, journal);
     this.k.audit("kiln", "session.ci_failed", wi.id, { pr: `${pr.repo}#${pr.number}`, sha: pr.headSha, checks: failed.map((r) => r.name), attempt: journal.attempts[prKey] });
     await this.k.notify(wi, `CI failed on ${pr.url} (${names(failed)}). I'm looking into it.`);
     return "ci_failed";

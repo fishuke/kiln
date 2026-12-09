@@ -213,7 +213,10 @@ export class Workflow {
       createdAt: now,
       updatedAt: now,
     };
-    if (input.repo && resolved.factory.repositories.some((r) => `${r.owner}/${r.name}`.toLowerCase() === input.repo!.toLowerCase())) setRepos(wi, [{ repo: input.repo, role: "changed" }]);
+    if (input.repo) {
+      if (resolved.factory.repositories.some((r) => `${r.owner}/${r.name}`.toLowerCase() === input.repo!.toLowerCase())) setRepos(wi, [{ repo: input.repo, role: "changed" }]);
+      else this.k.audit("kiln", "work_item.repo_ignored", id, { repo: input.repo, reason: "not a repository of the factory" });
+    }
     // A simple factory: every request is one agent's session, whatever started it.
     const session = input.session || (resolved.factory.flow === "simple" && !input.pipeline);
     if (session) {

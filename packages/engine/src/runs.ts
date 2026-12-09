@@ -1,4 +1,3 @@
-import { SESSION_SKILLS } from "./defaults/session-skills";
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -9,6 +8,7 @@ import type { AgentQuestionAnswer, AgentQuestionInput, HarnessSession } from "@k
 import { repoKey, type RepoRef } from "@kiln/integrations";
 import { hashDir, settleVerdict, withGuard, type RegistryAuth, type Sandbox, type SandboxProvider, type SandboxRunner, type SnapshotRef } from "@kiln/sandbox";
 import type { HarnessType, Runner } from "@kiln/schema";
+import { SESSION_SKILLS } from "./defaults/session-skills";
 import { classifyError, KilnError, retriesAutomatically, runStatusFor } from "./errors";
 import type { Kiln } from "./kiln";
 import { appRunDefinition, factoryRunDefinition, type AppRunDefinition, type RunDefinition } from "./run-definition";

@@ -158,3 +158,41 @@ describe("session follow-through: after the merge", () => {
     expect(kiln.workflow.list()).toHaveLength(1);
   });
 });
+
+describe("session follow-through: robustness", () => {
+  it("does not send a notice twice when telling the person fails after the agent was woken", async () => {
+    const { kiln, forge, wi, head, turn } = await session();
+    forge.setChecks(repo, await head(), failing);
+    const notify = kiln.notify.bind(kiln);
+    let fail = true;
+    kiln.notify = async (...args: Parameters<typeof notify>) => {
+      if (fail) {
+        fail = false;
+        throw new Error("chat is down");
+      }
+      return notify(...args);
+    };
+    await expect(kiln.followThrough.check(wi)).rejects.toThrow("chat is down");
+    await turn(2);
+    forge.setChecks(repo, await head(), { status: "success", runs: [{ name: "ci", conclusion: "success" }] });
+    // The old commit's failure was recorded before the error: no second notice, no second attempt.
+    expect(await kiln.followThrough.check(kiln.workflow.get(wi.id)!)).toEqual([]);
+  });
+
+  it("reports a merge commit's failure when another check never finishes", async () => {
+    const { kiln, clock, forge, wi } = await session();
+    const merged = await forge.merge(repo, wi.pr!.number, "alice");
+    const done = (await kiln.workflow.onPullRequestMerged("acme/web", wi.pr!.number, "alice"))!;
+    forge.setChecks(repo, merged.mergeSha!, { status: "failure", runs: [{ name: "build", conclusion: "failure" }, { name: "deploy", conclusion: "in_progress" }] });
+    expect(await kiln.followThrough.check(done)).toEqual([]);
+    clock.advance(CI_SETTLE_MS);
+    expect(await kiln.followThrough.check(done)).toEqual([{ pr: "acme/web#1", outcome: "post_merge_failed" }]);
+  });
+
+  it("ignores, and audits, a repository the factory does not have", async () => {
+    const { kiln } = await session();
+    const wi = await kiln.workflow.create({ factory: kiln.workflow.list()[0]!.factory, title: "x", body: "y", source: { provider: "api" }, requester: "a@acme.test", session: true, repo: "evil/other", dedupe: false });
+    expect(wi.repos).toBeUndefined();
+    expect(kiln.auditLog().find((a) => a.action === "work_item.repo_ignored")).toMatchObject({ target: wi.id, details: { repo: "evil/other" } });
+  });
+});

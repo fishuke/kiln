@@ -152,8 +152,8 @@ describe("task statuses: no dead ends (#56)", () => {
     expect(harness.started.at(-1)!.prompt).toContain("and the logout?");
   });
 
-  it("a pipeline review whose webhook came first builds once, with the review body and the line comments made in Kiln (#56)", async () => {
-    // The revision's build waits until Kiln's call has landed, as when that call arrives mid-build.
+  /** A pipeline task with a pull request, sent back to build by a review whose build is held open until `release`. */
+  async function midBuild() {
     let release = () => {};
     const landed = new Promise<void>((r) => (release = r));
     let started = () => {};
@@ -171,18 +171,47 @@ describe("task statuses: no dead ends (#56)", () => {
     const pr = kiln.workflow.get(wi.id)!.pr!;
     const builds = () => kiln.runs.list({ workItemId: wi.id }).filter((r) => r.stage === "build").length;
     const before = builds();
-    // The webhook (body only) sends the task back to build; Kiln's call for the same review lands while that build runs.
+    // The webhook (body only) sends the task back to build.
     const hook = kiln.workflow.onReviewSubmitted(pr.repo, pr.number, "changes requested", "ada", { via: "github", body: "", login: "ada", reviewId: "20" });
     await building;
     expect(kiln.workflow.get(wi.id)!.state).toBe("building");
-    const kilnCall = kiln.workflow.onReviewSubmitted(pr.repo, pr.number, "- a.ts:5: use a constant", "ada", { via: "kiln", body: "", login: "ada", reviewId: "20" });
-    // Both parts of the review are findings of the one revision; neither replaces the other.
+    const review = (text: string, by: string, reviewId: string) => kiln.workflow.onReviewSubmitted(pr.repo, pr.number, text, by, { via: "kiln", body: "", login: by, reviewId });
+    const finish = async () => {
+      release();
+      await hook;
+      await kiln.workflow.advance(wi.id);
+    };
+    return { kiln, harness, wi, builds, before, review, finish };
+  }
+
+  it("a pipeline review whose webhook came first builds once, with the review body and the line comments made in Kiln (#56)", async () => {
+    const { kiln, wi, builds, before, review, finish } = await midBuild();
+    // Kiln's call for the same review lands while the revision's build runs: that build is told, and both parts are findings.
+    await review("- a.ts:5: use a constant", "ada", "20");
     expect(kiln.workflow.get(wi.id)!.review?.findings).toEqual(["changes requested", "- a.ts:5: use a constant"]);
-    release();
-    await kilnCall;
-    await hook;
-    await kiln.workflow.advance(wi.id);
+    await finish();
     expect(builds()).toBe(before + 1);
+  });
+
+  it("another review made while a revision builds joins that build (#56)", async () => {
+    const { kiln, wi, builds, before, review, finish } = await midBuild();
+    await review("- b.ts:2: and this", "bo", "21");
+    expect(kiln.workflow.get(wi.id)!.review).toMatchObject({ findings: ["changes requested", "- b.ts:2: and this"], reviewers: ["ada", "bo"] });
+    await finish();
+    expect(builds()).toBe(before + 1);
+  });
+
+  it("a review that cannot be told to the build at work sends the task back to build again, and is audited (#56)", async () => {
+    const { kiln, harness, wi, review, finish } = await midBuild();
+    kiln.runs.steer = async () => {
+      throw new Error("run ended");
+    };
+    const call = review("- a.ts:5: use a constant", "ada", "20");
+    await finish();
+    await call;
+    await kiln.workflow.advance(wi.id);
+    expect(kiln.auditLog().find((a) => a.action === "work_item.steer_failed")).toMatchObject({ target: wi.id });
+    expect(harness.started.some((h) => h.prompt.includes("a.ts:5: use a constant"))).toBe(true);
   });
 
   it("a reopened pull request puts the task back to waiting for its merge, and a second close parks it again", async () => {

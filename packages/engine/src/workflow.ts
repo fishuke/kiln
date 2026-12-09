@@ -2032,28 +2032,38 @@ export class Workflow {
       return;
     }
     this.addMessage(wi.id, by, deliver);
-    // Already back at work for this review (the forge's webhook came first): the rest joins its findings, no second build.
+    // Back at work for a review already (the forge's webhook for this one came first, or another review): the build that
+    // runs now hears it, so one build answers both. Without a build at work, or if it can't be told, it goes back to build.
     const now = this.get(wi.id)!;
     if (now.state === "building" && now.review?.verdict === "changes_requested") {
-      this.update(wi.id, (w) => {
-        w.review = { ...w.review!, findings: [...w.review!.findings, deliver], reviewers: [...new Set([...w.review!.reviewers, by])] };
-      });
-      // The build at work hears it now; a build not started yet reads it from the findings.
-      const live = this.k.runs.list({ workItemId: wi.id }).find((r) => this.k.runs.isActive(r.id) && r.status === "running");
-      if (live) await this.k.runs.steer(live.id, `Review findings to address:\n${deliver}`, by).catch(() => undefined);
+      const findings = [...now.review.findings, deliver];
+      const buildStage = now.plan?.stages.find((st) => st.kind === "build")?.id;
+      const live = this.k.runs.list({ workItemId: wi.id }).find((r) => r.stage === buildStage && this.k.runs.isActive(r.id) && r.status === "running");
+      if (live) {
+        try {
+          await this.k.runs.steer(live.id, `Review findings to address:\n${deliver}`, by);
+          this.update(wi.id, (w) => {
+            w.review = { ...w.review!, findings, reviewers: [...new Set([...w.review!.reviewers, by])] };
+          });
+          return;
+        } catch (err) {
+          this.k.audit(by, "work_item.steer_failed", wi.id, { run: live.id, error: err instanceof Error ? err.message : String(err) });
+        }
+      }
+      await this.revise(wi.id, by, deliver, findings);
       return;
     }
     await this.revise(wi.id, by, deliver);
   }
 
   /** Send handed-off work back to the build stage with a person's feedback; false when there is no build stage. */
-  private async revise(id: string, by: string, text: string): Promise<boolean> {
+  private async revise(id: string, by: string, text: string, findings: string[] = [text]): Promise<boolean> {
     const wi = this.get(id)!;
     const idx = wi.plan?.stages.findIndex((s) => s.kind === "build") ?? -1;
     if (idx < 0) return false;
     for (const g of this.k.gates.list({ workItemId: id, state: "open" })) if (g.kind === "merge") this.k.store.put(C.gates, { ...g, state: "expired", decidedBy: "kiln:revision" });
     wi.plan!.cursor = idx;
-    wi.review = { verdict: "changes_requested", findings: [text], reviewers: [by] };
+    wi.review = { verdict: "changes_requested", findings, reviewers: [...new Set([...(findings.length > 1 ? (wi.review?.reviewers ?? []) : []), by])] };
     this.save(wi);
     this.move(wi, "building", `review from ${by}`);
     await this.advance(id);

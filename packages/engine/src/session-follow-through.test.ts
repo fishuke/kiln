@@ -86,3 +86,43 @@ describe("session follow-through: CI", () => {
     expect(await kiln.followThrough.check(wi)).toEqual([]);
   });
 });
+
+describe("session follow-through: merge conflicts and stale branches", () => {
+  it("wakes the session to merge the base in when the pull request conflicts, once per head and base", async () => {
+    const { kiln, harness, forge, wi, turn } = await session();
+    forge.setChecks(repo, (await forge.getPullRequest(repo, wi.pr!.number))!.headSha!, failing);
+    forge.setMergeable(repo, wi.pr!.number, false, "dirty");
+    // Conflicts first; the CI failure waits for the next check.
+    expect(await kiln.followThrough.check(wi)).toEqual([{ pr: "acme/web#1", outcome: "conflict" }]);
+    await turn(2);
+    const prompt = harness.started[1]!.prompt;
+    expect(prompt).toContain("<merge_conflict_notification>");
+    expect(prompt).toContain("<base>main</base>");
+    expect(prompt).toContain("Do not rebase or force push");
+    expect(kiln.workflow.get(wi.id)!.conversation.some((c) => c.from === "kiln" && c.text === "acme/web#1 has merge conflicts with main. Bringing main in.")).toBe(true);
+    forge.setMergeable(repo, wi.pr!.number, true, "clean");
+    expect(await kiln.followThrough.check(kiln.workflow.get(wi.id)!)).toEqual([]);
+  });
+
+  it("brings the base in when the forge won't merge a branch that is behind", async () => {
+    const { kiln, harness, forge, wi, turn } = await session();
+    forge.setMergeable(repo, wi.pr!.number, true, "behind");
+    expect(await kiln.followThrough.check(wi)).toEqual([{ pr: "acme/web#1", outcome: "behind" }]);
+    await turn(2);
+    expect(harness.started[1]!.prompt).toContain("<branch_freshness_notification>");
+    // Unknown mergeability (the forge is still working it out) does nothing.
+    forge.setMergeable(repo, wi.pr!.number, null);
+    expect(await kiln.followThrough.check(kiln.workflow.get(wi.id)!)).toEqual([]);
+  });
+
+  it(`gives up on conflicts after ${FOLLOW_THROUGH_ATTEMPTS} attempts`, async () => {
+    const { kiln, forge, wi, turn } = await session();
+    for (let n = 1; n <= FOLLOW_THROUGH_ATTEMPTS; n++) {
+      forge.setMergeable(repo, wi.pr!.number, false, "dirty");
+      expect(await kiln.followThrough.check(kiln.workflow.get(wi.id)!)).toEqual([{ pr: "acme/web#1", outcome: "conflict" }]);
+      await turn(n + 1);
+    }
+    forge.setMergeable(repo, wi.pr!.number, false, "dirty");
+    expect(await kiln.followThrough.check(kiln.workflow.get(wi.id)!)).toEqual([{ pr: "acme/web#1", outcome: "attempts_exhausted" }]);
+  });
+});

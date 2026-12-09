@@ -106,10 +106,10 @@ export class SessionFollowThrough {
       if (this.k.clock.now().getTime() - Date.parse(journal.seen[key]!) < CI_SETTLE_MS) return undefined;
     }
     delete journal.seen[key];
-    journal.sent.push(key);
-    if (!failed.length) return "post_merge_passed";
-    // Saved before the fix starts, so a later failure in this check cannot start a second one.
-    this.k.store.put(C.followThrough, journal);
+    if (!failed.length) {
+      journal.sent.push(key);
+      return "post_merge_passed";
+    }
     const fix = await this.k.workflow.create({
       factory: wi.factory,
       title: `Fix ${pr.base} after ${pr.repo}#${pr.number}`,
@@ -129,6 +129,10 @@ export class SessionFollowThrough {
       repo: pr.repo,
       correlationKey: key,
     });
+    // Recorded once the fix session exists (a failed create is retried on the next tick), and saved at once, so a
+    // later error in this check cannot start a second one.
+    journal.sent.push(key);
+    this.k.store.put(C.followThrough, journal);
     this.k.workflow.advance(fix.id).catch((err) => this.k.audit("kiln", "session.post_merge_start_failed", fix.id, { error: err instanceof Error ? err.message : String(err) }));
     this.k.audit("kiln", "session.post_merge_failed", wi.id, { pr: `${pr.repo}#${pr.number}`, sha: pr.mergeSha, checks: failed.map((r) => r.name), fix: fix.id });
     await this.k.notify(wi, `Checks failed on ${pr.base} after ${pr.url} was merged (${names(failed)}). I started fixing it: ${this.k.link(`/runs/${fix.id}`)}`);

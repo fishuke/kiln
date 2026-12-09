@@ -725,7 +725,11 @@ export class GitHubForge implements Forge {
     const path = `/repos/${repoKey(repo)}/commits/${encodeURIComponent(ref)}`;
     const r = await this.api<{ check_runs: { name: string; status: string; conclusion: string | null }[] }>("GET", `${path}/check-runs?per_page=100`);
     // Commit statuses too: CI servers such as Jenkins report through them, not check runs.
-    const s = await this.api<{ statuses?: { context: string; state: string }[] } | undefined>("GET", `${path}/status?per_page=100`);
+    // An app created by hand without "Commit statuses: read" gets 403 here: that means no statuses, not an error.
+    const s = await this.api<{ statuses?: { context: string; state: string }[] } | undefined>("GET", `${path}/status?per_page=100`).catch((err: unknown) => {
+      if (err instanceof ForgeHttpError && err.status === 403) return undefined;
+      throw err;
+    });
     const statusConclusion = (state: string) => (state === "error" ? "failure" : state);
     const runs = [
       ...(r?.check_runs ?? []).map((c) => ({ name: c.name, conclusion: c.conclusion ?? c.status })),

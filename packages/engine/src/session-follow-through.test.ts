@@ -79,6 +79,12 @@ describe("session follow-through: CI", () => {
     expect(await kiln.followThrough.check(kiln.workflow.get(wi.id)!)).toEqual([]);
   });
 
+  it("does not count a cancelled check as a failure", async () => {
+    const { kiln, forge, wi, head } = await session();
+    forge.setChecks(repo, await head(), { status: "failure", runs: [{ name: "ci", conclusion: "cancelled" }] });
+    expect(await kiln.followThrough.check(wi)).toEqual([]);
+  });
+
   it("leaves a merged pull request alone", async () => {
     const { kiln, forge, wi, head } = await session();
     forge.setChecks(repo, await head(), failing);
@@ -186,6 +192,20 @@ describe("session follow-through: robustness", () => {
     forge.setChecks(repo, merged.mergeSha!, { status: "failure", runs: [{ name: "build", conclusion: "failure" }, { name: "deploy", conclusion: "in_progress" }] });
     expect(await kiln.followThrough.check(done)).toEqual([]);
     clock.advance(CI_SETTLE_MS);
+    expect(await kiln.followThrough.check(done)).toEqual([{ pr: "acme/web#1", outcome: "post_merge_failed" }]);
+  });
+
+  it("tries again when starting the post-merge fix fails", async () => {
+    const { kiln, forge, wi } = await session();
+    const merged = await forge.merge(repo, wi.pr!.number, "alice");
+    const done = (await kiln.workflow.onPullRequestMerged("acme/web", wi.pr!.number, "alice"))!;
+    forge.setChecks(repo, merged.mergeSha!, failing);
+    const create = kiln.workflow.create.bind(kiln.workflow);
+    kiln.workflow.create = async () => {
+      throw new Error("store is busy");
+    };
+    await expect(kiln.followThrough.check(done)).rejects.toThrow("store is busy");
+    kiln.workflow.create = create;
     expect(await kiln.followThrough.check(done)).toEqual([{ pr: "acme/web#1", outcome: "post_merge_failed" }]);
   });
 

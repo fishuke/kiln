@@ -109,6 +109,17 @@ describe("github forge", () => {
     expect((await gh.checks(repo, "abc")).status).toBe("pending");
   });
 
+  it("reads no commit statuses, instead of failing, when the app may not read them", async () => {
+    const gh = new GitHubForge({
+      token: "t",
+      fetch: (async (url: string) =>
+        url.includes("/status")
+          ? new Response("Resource not accessible by integration", { status: 403 })
+          : new Response(JSON.stringify({ check_runs: [{ name: "ci", status: "completed", conclusion: "success" }] }), { status: 200 })) as unknown as typeof fetch,
+    });
+    expect(await gh.checks(repo, "abc")).toEqual({ status: "success", runs: [{ name: "ci", conclusion: "success" }] });
+  });
+
   it("reads mergeability, the base commit and the merge commit of a pull request", async () => {
     const gh = new GitHubForge({
       token: "t",

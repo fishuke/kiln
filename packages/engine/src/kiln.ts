@@ -370,6 +370,12 @@ export class Kiln {
       });
     });
 
+    // A follow-up or subagent that pushes a session's branch after its turn: the pull request opens now.
+    this.bus.subscribe("run.finished", async (e) => {
+      const run = this.runs.get(e.payload.runId);
+      if (run?.workItemId && ((run.result?.pushed as unknown[] | undefined) ?? []).length) await this.workflow.ensureSessionPullRequest(run.workItemId, run);
+    });
+
     if (options.autoScore !== false) {
       this.bus.subscribe("run.finished", async (e) => {
         const run = this.runs.get(e.payload.runId);
@@ -537,6 +543,7 @@ export class Kiln {
     for (const wi of this.workflow.list()) {
       if (wi.blockedReason === "waiting for CI" && wi.state === "building") await this.workflow.advance(wi.id);
       else if (wi.retryAt && wi.retryAt <= this.clock.now().toISOString() && isActive(wi.state) && wi.state !== "blocked") await this.workflow.advance(wi.id);
+      if (!wi.pr && this.workflow.isSession(wi)) await this.workflow.ensureSessionPullRequest(wi.id).catch(() => undefined);
     }
     this.improvement.evaluateCanaries();
     // Self-improvement runs replays for minutes; it starts in the background and never holds up the tick.

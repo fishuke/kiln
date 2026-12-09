@@ -252,4 +252,49 @@ describe("session work items (ADR-021)", () => {
     expect(harness.started[1]!.prompt).toContain("fix the login");
     expect(harness.started[1]!.prompt).toContain("and the footer");
   });
+  it("shows the session's pull request on the run that pushed it", async () => {
+    const { kiln, start } = sessionKiln(edit);
+    const wi = await start();
+    const done = await waitFor(kiln, wi.id, ["handed_off"]);
+    const run = kiln.runs.list({ workItemId: wi.id })[0]!;
+    expect(kiln.runs.get(run.id)!.artifacts.filter((a) => a.kind === "pr").map((a) => a.url)).toEqual([done.pr!.url]);
+  });
+
+  it("opens the pull request when a follow-up on the run page pushes the branch after the turn", async () => {
+    let turns = 0;
+    const { kiln, start } = sessionKiln(async (ctx) => {
+      turns += 1;
+      // The first turn only answers; the follow-up changes a file.
+      if (turns === 1) return { summary: "Looked around." };
+      return edit(ctx);
+    });
+    const wi = await start();
+    const first = await waitFor(kiln, wi.id, ["handed_off"]);
+    expect(first.pr).toBeUndefined();
+    const run = kiln.runs.list({ workItemId: wi.id })[0]!;
+    const { run: next } = await kiln.runs.followup(run.id, { message: "now fix it", by: "a@acme.test" });
+    for (let i = 0; i < 200 && !kiln.runs.get(next.id)!.finishedAt; i++) await new Promise((r) => setTimeout(r, 25));
+    expect((kiln.runs.get(next.id)!.result?.pushed as unknown[]).length).toBe(1);
+    for (let i = 0; i < 200 && !kiln.workflow.get(wi.id)!.pr; i++) await new Promise((r) => setTimeout(r, 25));
+    const pr = kiln.workflow.get(wi.id)!.pr;
+    expect(pr).toBeDefined();
+    expect(kiln.runs.get(next.id)!.artifacts.filter((a) => a.kind === "pr").map((a) => a.url)).toEqual([pr!.url]);
+  });
+
+  it("tries again on the next tick when opening the pull request failed", async () => {
+    const { kiln, forge, start } = sessionKiln(edit);
+    const open = forge.openPullRequest.bind(forge);
+    let fail = true;
+    forge.openPullRequest = async (input) => {
+      if (fail) throw new Error("HTTP 502 from the forge");
+      return open(input);
+    };
+    const wi = await start();
+    const first = await waitFor(kiln, wi.id, ["handed_off"]);
+    expect(first.pr).toBeUndefined();
+    expect(first.conversation.map((m) => m.text).join("\n")).toContain("Could not open a pull request");
+    fail = false;
+    await kiln.tick();
+    expect(kiln.workflow.get(wi.id)!.pr).toBeDefined();
+  });
 });

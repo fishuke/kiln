@@ -20,7 +20,7 @@ export type StageKind = "triage" | "spec" | "build" | "verify" | "review" | "pre
 export type PlanStage = PipelineStage & { kind: StageKind };
 type Plan = { mode: "pipeline" | "foreman" | "direct" | "blueprint" | "agent" | "session"; stages: PlanStage[]; cursor: number };
 /** A session work item (ADR-021): turns run so far, Claude's session id, and messages waiting for the next turn. */
-type SessionState = { turns: number; harnessSessionId?: string; pending: { by: string; text: string }[] };
+type SessionState = { turns: number; harnessSessionId?: string; pending: { by: string; text: string }[]; prAttempts?: number };
 type Item = WorkItem & { plan?: Plan; session?: SessionState; pendingDiff?: { additions: number; deletions: number; files: number } };
 
 const TYPE_TO_KIND: Record<string, StageKind> = {
@@ -42,6 +42,8 @@ class StoppedError extends Error {}
 const STAGE_RETRY_MS = [1, 2, 5, 10, 20, 30].map((m) => m * 60_000);
 /** How many restarts in a row may cut off the same stage before the task stops instead of picking up again. */
 const RESTART_RESUMES = 2;
+/** How many times Kiln tries to open a session's pull request before it leaves the failure message standing. */
+const SESSION_PR_TRIES = 3;
 
 function specFrom(wi: WorkItem, res: SpecResult, run: Run): NonNullable<WorkItem["spec"]> {
   return {
@@ -106,6 +108,8 @@ export class Workflow {
   private readonly locks = new Map<string, Promise<void>>();
   /** Work items being cancelled right now. */
   private readonly cancelling = new Set<string>();
+  /** Session work items whose pull request is being opened right now. */
+  private readonly openingPr = new Set<string>();
 
   constructor(private readonly k: Kiln) {}
 
@@ -1394,6 +1398,7 @@ export class Workflow {
       return pr;
     } catch (err) {
       this.say(wi, "kiln", "system", `Could not open a pull request in ${key}: ${err instanceof Error ? err.message : String(err)}`);
+      this.save(wi);
       return undefined;
     }
   }
@@ -1604,7 +1609,10 @@ export class Workflow {
     this.save(fresh);
     Object.assign(wi, fresh);
     const stopped = run.status === "cancelled" || run.status === "blocked";
-    if (!stopped && this.hasBranch(wi)) await this.ensurePullRequest(wi, true);
+    if (!stopped && this.hasBranch(wi)) {
+      const pr = await this.ensurePullRequest(wi, true);
+      this.notePullRequest(wi, run, pr);
+    }
     const answer = stopped
       ? `Stopped. Send a message to continue.`
       : run.status === "succeeded"
@@ -1615,6 +1623,38 @@ export class Workflow {
     if (now.state !== "building") return "done";
     this.move(now, "handed_off", stopped ? "turn stopped" : "turn finished");
     return (this.get(wi.id) as Item).session?.pending.length ? "continue" : "done";
+  }
+
+  /** Show the session's pull request on the run that pushed to it, and count a failed try to open it. */
+  private notePullRequest(wi: Item, run: Run, pr: { repo: string; number: number; url: string } | undefined) {
+    if (pr) {
+      if (!this.k.runs.get(run.id)?.artifacts.some((a) => a.kind === "pr" && a.url === pr.url)) this.k.runs.addArtifact(run.id, { kind: "pr", name: `${pr.repo}#${pr.number}`, url: pr.url });
+      return;
+    }
+    const fresh = this.get(wi.id) as Item | undefined;
+    if (!fresh?.session || fresh.pr) return;
+    fresh.session = { ...fresh.session, prAttempts: (fresh.session.prAttempts ?? 0) + 1 };
+    this.save(fresh);
+  }
+
+  /**
+   * A session whose branch is on the forge without a pull request gets its draft one: a follow-up on the run page or a
+   * subagent pushed after the turn ended, or opening it failed. Called when a run of the task finishes and on every
+   * tick; a failure is tried {@link SESSION_PR_TRIES} times. A turn in progress opens its own.
+   */
+  async ensureSessionPullRequest(id: string, run?: Run) {
+    const wi = this.get(id) as Item | undefined;
+    if (!wi || !this.isSession(wi) || wi.pr || !["handed_off", "blocked"].includes(wi.state)) return;
+    if ((wi.session?.prAttempts ?? 0) >= SESSION_PR_TRIES || this.openingPr.has(id) || !this.hasBranch(wi)) return;
+    const pushedBy = run ?? this.k.runs.list({ workItemId: id }).find((r) => ((r.result?.pushed as unknown[] | undefined) ?? []).length > 0);
+    this.openingPr.add(id);
+    try {
+      const pr = await this.ensurePullRequest(wi, true);
+      if (pushedBy) this.notePullRequest(wi, pushedBy, pr);
+      if (pr) await this.k.notify(this.get(id)!, `Pull request: ${pr.url}`);
+    } finally {
+      this.openingPr.delete(id);
+    }
   }
 
   /** A person's message in a session: fed into the running turn, or the next turn's request. */

@@ -1625,9 +1625,9 @@ export class Workflow {
     Object.assign(wi, fresh);
     const stopped = run.status === "cancelled" || run.status === "blocked";
     if (!stopped && this.hasBranch(wi)) {
-      let error = "";
-      const pr = await this.ensurePullRequest(wi, true, (m) => (error = m));
-      this.notePullRequest(wi.id, run, pr, error);
+      const errors: string[] = [];
+      await this.ensurePullRequest(wi, true, (m) => errors.push(m));
+      this.notePullRequest(wi.id, run, errors);
     }
     const answer = stopped
       ? `Stopped. Send a message to continue.`
@@ -1645,21 +1645,24 @@ export class Workflow {
    * After a try to open the session's pull request: show it on the run that pushed, or schedule the next try. The
    * task says so once, on the first failure, and again when Kiln stops trying.
    */
-  private notePullRequest(id: string, run: Run | undefined, pr: { repo: string; number: number; url: string } | undefined, error: string) {
-    if (pr) {
-      if (run && !this.k.runs.get(run.id)?.artifacts.some((a) => a.kind === "pr" && a.url === pr.url)) this.k.runs.addArtifact(run.id, { kind: "pr", name: `${pr.repo}#${pr.number}`, url: pr.url });
-      const done = this.get(id) as Item | undefined;
-      if (done?.session?.prAttempts) {
-        done.session = { ...done.session, prAttempts: 0, prRetryAt: undefined };
-        this.save(done);
+  private notePullRequest(id: string, run: Run | undefined, errors: string[]) {
+    const wi = this.get(id) as Item | undefined;
+    if (!wi?.session) return;
+    // Every pull request of the change set shows on the run.
+    const shown = new Set((run && this.k.runs.get(run.id)?.artifacts.filter((a) => a.kind === "pr").map((a) => a.url)) ?? []);
+    for (const p of run ? (wi.prs ?? []) : []) if (!shown.has(p.url)) this.k.runs.addArtifact(run!.id, { kind: "pr", name: `${p.repo}#${p.number}`, url: p.url });
+    if (!errors.length) {
+      if (wi.session.prAttempts) {
+        wi.session = { ...wi.session, prAttempts: 0, prRetryAt: undefined };
+        this.save(wi);
       }
       return;
     }
-    const wi = this.get(id) as Item | undefined;
-    if (!wi?.session || wi.pr || !error) return;
+    // A repository whose pull request failed is tried again, also when another repository's opened.
     const n = wi.session.prAttempts ?? 0;
     const wait = (this.k.options.sessionPrRetryDelaysMs ?? SESSION_PR_RETRY_MS)[n];
     wi.session = { ...wi.session, prAttempts: n + 1, prRetryAt: wait === undefined ? undefined : new Date(this.k.clock.now().getTime() + wait).toISOString() };
+    const error = errors.map((e) => e.replace(/\.$/, "")).join("; ");
     if (n === 0) this.say(wi, "kiln", "system", `${error}. Kiln tries again in a few minutes.`);
     else if (wait === undefined) this.say(wi, "kiln", "system", `${error}. Kiln stopped trying; the next push or message tries again.`);
     this.save(wi);
@@ -1690,7 +1693,7 @@ export class Workflow {
    */
   sessionPullRequestDue(wi: WorkItem): boolean {
     const item = wi as Item;
-    if (!this.isSession(item) || item.pr || !["handed_off", "blocked"].includes(item.state) || this.openingPr.has(item.id) || this.locks.has(item.id)) return false;
+    if (!this.isSession(item) || (item.pr && !item.session?.prAttempts) || !["handed_off", "blocked"].includes(item.state) || this.openingPr.has(item.id) || this.locks.has(item.id)) return false;
     const s = item.session;
     if (s?.prAttempts && (!s.prRetryAt || s.prRetryAt > this.k.clock.now().toISOString())) return false;
     return this.hasBranch(item);
@@ -1698,7 +1701,8 @@ export class Workflow {
 
   private async openSessionPullRequest(id: string, pushedBy?: Run) {
     let wi = this.get(id) as Item | undefined;
-    if (!wi || !this.isSession(wi) || wi.pr || !["handed_off", "blocked"].includes(wi.state) || !this.hasBranch(wi)) return;
+    if (!wi || !this.isSession(wi) || !["handed_off", "blocked"].includes(wi.state) || !this.hasBranch(wi)) return;
+    if (wi.pr && !wi.session?.prAttempts) return;
     if (pushedBy && wi.session?.prAttempts) {
       wi.session = { ...wi.session, prAttempts: 0, prRetryAt: undefined };
       this.save(wi);
@@ -1711,11 +1715,12 @@ export class Workflow {
         .list({ workItemId: id })
         .filter((r) => ((r.result?.pushed as unknown[] | undefined) ?? []).length > 0)
         .sort((a, b) => (b.finishedAt ?? b.startedAt ?? "").localeCompare(a.finishedAt ?? a.startedAt ?? ""))[0];
-    let error = "";
-    const pr = await this.ensurePullRequest(wi, true, (m) => (error = m));
-    this.notePullRequest(id, run, pr, error);
+    const before = (wi.prs ?? []).length;
+    const errors: string[] = [];
+    const pr = await this.ensurePullRequest(wi, true, (m) => errors.push(m));
+    this.notePullRequest(id, run, errors);
     wi = this.get(id) as Item;
-    if (pr) await this.k.notify(wi, `Pull request: ${pr.url}`);
+    if (pr && (wi.prs ?? []).length > before) await this.k.notify(wi, `Pull request: ${pr.url}`);
   }
 
   /** A person's message in a session: fed into the running turn, or the next turn's request. */

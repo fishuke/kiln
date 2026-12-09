@@ -378,7 +378,9 @@ describe("session work items (ADR-021)", () => {
       tries += 1;
       throw new Error("unexpected");
     };
+    await kiln.tick();
     await kiln.workflow.ensureSessionPullRequest(wi.id);
+    await settle();
     expect(tries).toBe(0);
   });
 

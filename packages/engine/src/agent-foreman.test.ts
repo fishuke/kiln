@@ -73,7 +73,7 @@ describe("agent foreman", { timeout: 60_000 }, () => {
     const { kiln } = createTestKiln({ tree: agentTree(), preview: false });
     const wi = await kiln.workflow.create({ factory: "webapp", title: "Saved carts", body: "", source: { provider: "api" }, requester: "a@acme.test" });
     kiln.store.put(C.workItems, { ...kiln.workflow.get(wi.id)!, state: "building", plan: { mode: "agent", cursor: 0, stages: [] }, foreman: { turns: 3, idleTurns: 0, failedTurns: 0 } });
-    expect(kiln.workflow.recoverInterrupted()).toEqual([]);
+    expect(kiln.workflow.recoverInterrupted()).toEqual({ resumed: [wi.id], stopped: [] });
     const done = await waitFor(kiln, wi.id, ["handed_off"]);
     expect(done.conversation.map((m) => m.text)).toContain("Picking up where I left off.");
   });

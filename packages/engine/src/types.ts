@@ -137,6 +137,8 @@ export type WorkItem = {
   costUsd: number;
   budgetUsd?: number;
   blockedReason?: string;
+  /** Where the last restart cut this task off and how many restarts in a row cut it off there. */
+  restarts?: { at: string; count: number };
   /** Set while a stage waits to retry after a temporary platform error; the tick retries it then. */
   retryAt?: string;
   /** The agent foreman's checklist for the task, in its own words. */

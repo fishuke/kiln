@@ -25,9 +25,10 @@ if (process.env.OTEL_EXPORTER_OTLP_ENDPOINT) {
 // Rotating KILN_SECRET_KEY: what is still sealed with the previous key is resealed with the new one.
 if (process.env.KILN_SECRET_KEY_PREVIOUS) console.log(`KILN_SECRET_KEY rotation: resealed ${kiln.rotateSecretKey()} secret(s) with the new key. Remove KILN_SECRET_KEY_PREVIOUS now.`);
 
-// Runs and stage steps live in this process; whatever the last one left going cannot finish now.
+// Runs and stage steps live in this process; whatever the last one left going cannot finish now. Its tasks pick up again.
 const recovered = kiln.recoverInterrupted();
-if (recovered.runs.length || recovered.workItems.length) console.log(`Stopped ${recovered.runs.length} run(s) and ${recovered.workItems.length} task(s) cut off by the last restart.`);
+if (recovered.runs.length || recovered.workItems.length || recovered.resumed.length)
+  console.log(`The last restart cut off ${recovered.runs.length} run(s): ${recovered.resumed.length} task(s) picked up again, ${recovered.workItems.length} stopped.`);
 // Their sandboxes are still on disk or running as containers; remove them before they fill the host.
 void kiln.sweepSandboxes().then((removed) => removed.length && console.log(`Removed ${removed.length} sandbox(es) left by the last restart.`));
 

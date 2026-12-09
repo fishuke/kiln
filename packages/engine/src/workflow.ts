@@ -40,6 +40,8 @@ class StoppedError extends Error {}
 
 /** Waits between stage retries after temporary errors (1, 2, 5, 10, 20, 30 minutes); past the last one the task stops. */
 const STAGE_RETRY_MS = [1, 2, 5, 10, 20, 30].map((m) => m * 60_000);
+/** How many restarts in a row may cut off the same stage before the task stops instead of picking up again. */
+const RESTART_RESUMES = 2;
 
 function specFrom(wi: WorkItem, res: SpecResult, run: Run): NonNullable<WorkItem["spec"]> {
   return {
@@ -335,18 +337,53 @@ export class Workflow {
     return this.advance(id);
   }
 
-  /** After a restart no stage is in flight: tasks that were working stop as blocked, ready to retry. CI waits resume on the tick. */
-  recoverInterrupted(): string[] {
+  /**
+   * After a restart no stage is in flight. A task that was working picks up again at the stage that was cut off: every
+   * stage can run again, as a retry does. If restarts keep cutting off the same stage (the stage may be what brings Kiln
+   * down), it stops as blocked after `restartResumes` tries (default 2) instead. A session's turn, which owes a person an
+   * answer, stops as blocked too. CI waits resume on the tick.
+   */
+  recoverInterrupted(): { resumed: string[]; stopped: string[] } {
     const working: WorkItemState[] = ["received", "triaging", "planning", "building", "reviewing"];
     const all = this.list().filter((wi) => working.includes(wi.state) && wi.blockedReason !== "waiting for CI");
-    // An agent foreman picks up where it was: it hears which runs were cut off and decides.
-    for (const wi of all.filter((w) => this.isAgentMode(w))) {
-      const cut = this.k.runs.list({ workItemId: wi.id }).filter((r) => r.status !== "succeeded" && r.finishedAt && r.finishedAt >= wi.updatedAt && r.stage !== "foreman");
-      this.queue(wi.id, "restarted", `Kiln restarted while this task was working.${cut.length ? ` Runs cut off: ${cut.map((r) => `${r.agent} (${r.id})`).join(", ")}.` : ""} Decide what to run again.`);
+    const limit = this.k.options.restartResumes ?? RESTART_RESUMES;
+    const resumed: string[] = [];
+    const stopped: string[] = [];
+    for (const wi of all) {
+      const item = wi as Item;
+      if (this.isSession(item)) {
+        this.park(wi.id, "Kiln restarted while this task was working. Retry or send a message to continue.");
+        stopped.push(wi.id);
+        continue;
+      }
+      const at = this.restartPoint(item);
+      const count = item.restarts?.at === at ? item.restarts.count + 1 : 1;
+      if (count > limit) {
+        this.park(wi.id, `Kiln restarted ${count} times while this task was at ${at}, so it stopped instead of trying again. Retry or send a message to continue.`);
+        stopped.push(wi.id);
+        continue;
+      }
+      item.restarts = { at, count };
+      if (!this.isAgentMode(item)) this.say(item, "kiln", "system", `Kiln restarted while this task was working. Picking up again at ${at}.`);
+      this.save(item);
+      resumed.push(wi.id);
+      // An agent foreman picks up where it was: it hears which runs were cut off and decides.
+      if (this.isAgentMode(item)) {
+        const cut = this.k.runs.list({ workItemId: wi.id }).filter((r) => r.status !== "succeeded" && r.finishedAt && r.finishedAt >= wi.updatedAt && r.stage !== "foreman");
+        this.queue(wi.id, "restarted", `Kiln restarted while this task was working.${cut.length ? ` Runs cut off: ${cut.map((r) => `${r.agent} (${r.id})`).join(", ")}.` : ""} Decide what to run again.`);
+        continue;
+      }
+      this.k.audit("kiln:restart", "work_item.resumed_after_restart", wi.id, { at, count });
+      void this.advance(wi.id);
     }
-    const stuck = all.filter((w) => !this.isAgentMode(w));
-    for (const wi of stuck) this.park(wi.id, "Kiln restarted while this task was working. Retry or send a message to continue.");
-    return stuck.map((wi) => wi.id);
+    return { resumed, stopped };
+  }
+
+  /** Where a restart cut a task off: the same point twice in a row counts toward the restart limit. */
+  private restartPoint(wi: Item): string {
+    if (wi.plan?.mode === "agent") return `foreman turn ${wi.foreman?.turns ?? 0}`;
+    const stage = wi.plan?.stages[wi.plan.cursor];
+    return stage ? `stage ${stage.id}` : "the start";
   }
 
   park(id: string, reason: string) {
@@ -417,6 +454,12 @@ export class Workflow {
         this.save(wi);
       }
       const r = await this.step(wi);
+      // The stage finished: a restart from here on counts afresh.
+      const after = this.get(id);
+      if (r === "continue" && after?.restarts) {
+        after.restarts = undefined;
+        this.save(after);
+      }
       if (r !== "continue") return;
     }
   }
@@ -994,7 +1037,8 @@ export class Workflow {
   }
 
   private async triage(wi: Item, stage: PlanStage): Promise<StepResult> {
-    wi = this.move(wi, "triaging", "triage started");
+    // Already triaging: a restart cut the stage off and it runs again.
+    if (wi.state !== "triaging") wi = this.move(wi, "triaging", "triage started");
     const r = this.resolved(wi);
     const recent = this.k.tracker ? (await this.k.tracker.listRecent(20).catch(() => [])).map((i) => `${i.key}: ${i.title}`) : [];
     const outcome = await runDecision("triage", r.parsed.decisions.triage ?? BUILTIN_DECISIONS.triage!, { title: wi.title, body: wi.body, recent_titles: recent }, this.k.decide);
@@ -1451,7 +1495,7 @@ export class Workflow {
   }
 
   private async review(wi: Item, stage: PlanStage): Promise<StepResult> {
-    wi = this.move(wi, "reviewing", "review started");
+    if (wi.state !== "reviewing") wi = this.move(wi, "reviewing", "review started");
     const r = this.resolved(wi);
     const riskState = await this.diffSummary(wi);
     const risk = await runDecision("review-risk", r.parsed.decisions["review-risk"] ?? BUILTIN_DECISIONS["review-risk"]!, riskState, this.k.decide);

@@ -182,6 +182,8 @@ export type KilnOptions = {
   runStopGraceMs?: number;
   /** Waits before a stage runs again after a run ended on a temporary error (default 1 to 30 minutes, six times). */
   stageRetryDelaysMs?: number[];
+  /** How many restarts in a row may cut off the same stage before the task stops as blocked instead (KILN_RESTART_RESUMES, default 2; 0 never picks up). */
+  restartResumes?: number;
   /** A worker that has not sent a heartbeat for this long is no longer connected (default 60 s). */
   workerStaleMs?: number;
   /** Runs nobody claims fail after this long (default 30 min). */
@@ -503,9 +505,11 @@ export class Kiln {
     }
   }
 
-  /** Call once at startup: runs and tasks the last process left going stop as blocked instead of showing as working forever. */
+  /** Call once at startup: runs the last process left going stop as blocked; their tasks pick up again where they were (`workItems` lists the ones that stopped instead). */
   recoverInterrupted() {
-    return { runs: this.runs.recoverInterrupted().map((r) => r.id), workItems: this.workflow.recoverInterrupted() };
+    const runs = this.runs.recoverInterrupted().map((r) => r.id);
+    const { resumed, stopped } = this.workflow.recoverInterrupted();
+    return { runs, workItems: stopped, resumed };
   }
 
   /** One pass of timers: gate nudges and expiry, schedules, CI waits, canaries, self-improvement. */

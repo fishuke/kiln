@@ -1582,6 +1582,24 @@ export class Workflow {
       this.k.audit(by, "work_item.followup_declined", id, { via });
       return;
     }
+    await this.feedSession(id, by, text);
+  }
+
+  /**
+   * Kiln's own news for a session's agent (its CI failed, its pull request conflicts): `prompt` is fed in like a
+   * person's message, without the follow-up permission a person needs, and `summary` shows on the task. False when the
+   * task is not a live session.
+   */
+  async sessionNotice(id: string, prompt: string, summary: string): Promise<boolean> {
+    const wi = this.get(id) as Item | undefined;
+    if (!wi || !this.isSession(wi) || !isActive(wi.state)) return false;
+    this.say(wi, "kiln", "system", summary);
+    this.save(wi);
+    await this.feedSession(id, "kiln", prompt);
+    return true;
+  }
+
+  private async feedSession(id: string, by: string, text: string) {
     const live = this.k.runs.list({ workItemId: id }).find((r) => this.k.runs.isActive(r.id) && r.status === "running");
     if (live) {
       try {

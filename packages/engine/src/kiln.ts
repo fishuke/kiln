@@ -23,6 +23,7 @@ import type {
 import { GitHubPoller } from "./github-poll";
 import { isActive } from "./state";
 import { ConnectionService, IdentityService } from "./connections";
+import { SessionFollowThrough } from "./session-follow-through";
 import { ReviewService } from "./reviews";
 import { IntegrationHub, type IntegrationAdapters } from "./integration-hub";
 import { WebhookSourceService } from "./webhook-sources";
@@ -251,6 +252,7 @@ export class Kiln {
   readonly connections: ConnectionService;
   readonly identities: IdentityService;
   readonly reviews: ReviewService;
+  readonly followThrough: SessionFollowThrough;
   readonly webhookSources: WebhookSourceService;
   readonly integrations: IntegrationHub;
   /** GitHub activity poller (ADR-023); present only when `githubActivity` is configured. */
@@ -303,6 +305,7 @@ export class Kiln {
     this.workflow = new Workflow(this);
     this.stacks = new StackPreviews(this);
     this.automations = new AutomationService(this);
+    this.followThrough = new SessionFollowThrough(this);
     this.scoring = new ScoringService(this);
     this.improvement = new ImprovementService(this);
     this.benchmarks = new BenchmarkService(this);
@@ -530,6 +533,7 @@ export class Kiln {
     this.workers.tick();
     for (const f of this.defs.list()) if (f.migration) await this.editor.completeMigration(f.id).catch(() => false);
     await this.notifications.tick();
+    await this.followThrough.tick();
     for (const wi of this.workflow.list()) {
       if (wi.blockedReason === "waiting for CI" && wi.state === "building") await this.workflow.advance(wi.id);
       else if (wi.retryAt && wi.retryAt <= this.clock.now().toISOString() && isActive(wi.state) && wi.state !== "blocked") await this.workflow.advance(wi.id);

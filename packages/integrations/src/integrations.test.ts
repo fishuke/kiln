@@ -81,6 +81,23 @@ describe("github forge", () => {
     expect(gh.cloneUrl(repo, "tok")).toBe("https://x-access-token:tok@github.com/acme/web.git");
   });
 
+  it("counts commit statuses, such as Jenkins, with check runs", async () => {
+    const gh = new GitHubForge({
+      token: "t",
+      fetch: fakeFetch({
+        "/check-runs": { check_runs: [{ name: "lint", status: "completed", conclusion: "success" }] },
+        "/status": { state: "failure", statuses: [{ context: "continuous-integration/jenkins/pr-merge", state: "error" }] },
+      }),
+    });
+    expect(await gh.checks(repo, "abc")).toEqual({
+      status: "failure",
+      runs: [
+        { name: "lint", conclusion: "success" },
+        { name: "continuous-integration/jenkins/pr-merge", conclusion: "failure" },
+      ],
+    });
+  });
+
   it("opens pull requests against the repository's default branch", async () => {
     const seen: { url: string; method: string; body?: unknown }[] = [];
     const gh = new GitHubForge({

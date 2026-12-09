@@ -1,0 +1,88 @@
+import { FakeHarness, type FakeScript } from "@kiln/harness";
+import { FakeForge, FakeLinearAgentApi } from "@kiln/integrations";
+import { describe, expect, it } from "vitest";
+import { CI_SETTLE_MS, FOLLOW_THROUGH_ATTEMPTS } from "./session-follow-through";
+import { createTestKiln, sampleTree, waitFor } from "./testing";
+import { FakeClock } from "./types";
+
+const SESSION = "---\nagent: implement\nsession: true\ntriggers:\n  - provider: linear\n    event: agent_session_created\n---\n";
+const repo = { owner: "acme", name: "web" };
+
+/** Every turn changes a file, so each turn pushes a new head commit. */
+const edit: FakeScript = async (ctx) => {
+  const dir = ctx.opts.cwd ? `${ctx.opts.cwd}/` : "";
+  await ctx.opts.sandbox.writeFile(`${dir}turn.txt`, ctx.opts.prompt);
+  if (!ctx.opts.resume) ctx.emit({ type: "session", id: "claude-1" });
+  return { summary: "Done." };
+};
+
+async function session() {
+  const harness = new FakeHarness(edit);
+  const linear = new FakeLinearAgentApi();
+  const forge = new FakeForge();
+  const clock = new FakeClock();
+  const { kiln } = createTestKiln({ clock, forge, preview: false, harness: () => harness, adapters: { linearAgent: linear }, tree: sampleTree({ "automations/linear/automation.md": SESSION }) });
+  const { started } = await kiln.automations.handle({
+    provider: "linear",
+    event: "agent_session_created",
+    data: { issueId: "i1", title: "Fix login", body: "fix the login", text: "fix the login", sessionId: "as1" },
+    deliveryId: "c1",
+  });
+  const wi = await waitFor(kiln, started[0]!.id, ["handed_off"]);
+  const head = async () => (await forge.getPullRequest(repo, wi.pr!.number))!.headSha!;
+  /** Wait for the turn `n` (1-based) to finish. */
+  const turn = async (n: number) => {
+    for (let i = 0; harness.started.length < n && i < 400; i++) await new Promise((r) => setTimeout(r, 25));
+    expect(harness.started).toHaveLength(n);
+    await waitFor(kiln, wi.id, ["handed_off"]);
+  };
+  return { kiln, clock, harness, forge, wi, head, turn };
+}
+
+const failing = { status: "failure" as const, runs: [{ name: "lint", conclusion: "success" }, { name: "continuous-integration/jenkins/pr-merge", conclusion: "failure" }] };
+
+describe("session follow-through: CI", () => {
+  it("wakes the same session with the failing checks, once per head commit", async () => {
+    const { kiln, harness, forge, wi, head, turn } = await session();
+    expect(await kiln.followThrough.check(wi)).toEqual([]);
+    forge.setChecks(repo, await head(), failing);
+    expect(await kiln.followThrough.check(wi)).toEqual([{ pr: "acme/web#1", outcome: "ci_failed" }]);
+    await turn(2);
+    const prompt = harness.started[1]!.prompt;
+    expect(prompt).toContain("<ci_failure_notification>");
+    expect(prompt).toContain('<check name="continuous-integration/jenkins/pr-merge">failure</check>');
+    expect(prompt).not.toContain('name="lint"');
+    expect(harness.started[1]!.resume).toBe("claude-1");
+    expect(kiln.workflow.get(wi.id)!.conversation.some((c) => c.from === "kiln" && c.text.startsWith("CI failed on acme/web#1"))).toBe(true);
+    // The agent pushed a fix; the old commit's failure is not sent again.
+    forge.setChecks(repo, await head(), { status: "success", runs: [{ name: "ci", conclusion: "success" }] });
+    expect(await kiln.followThrough.check(kiln.workflow.get(wi.id)!)).toEqual([]);
+  });
+
+  it("waits for running checks, unless they take too long", async () => {
+    const { kiln, clock, forge, wi, head } = await session();
+    forge.setChecks(repo, await head(), { status: "failure", runs: [{ name: "lint", conclusion: "failure" }, { name: "e2e", conclusion: "in_progress" }] });
+    expect(await kiln.followThrough.check(wi)).toEqual([{ pr: "acme/web#1", outcome: "waiting" }]);
+    clock.advance(CI_SETTLE_MS);
+    expect(await kiln.followThrough.check(wi)).toEqual([{ pr: "acme/web#1", outcome: "ci_failed" }]);
+  });
+
+  it(`stops after ${FOLLOW_THROUGH_ATTEMPTS} attempts and tells the person once`, async () => {
+    const { kiln, forge, wi, head, turn } = await session();
+    for (let n = 1; n <= FOLLOW_THROUGH_ATTEMPTS; n++) {
+      forge.setChecks(repo, await head(), failing);
+      expect(await kiln.followThrough.check(kiln.workflow.get(wi.id)!)).toEqual([{ pr: "acme/web#1", outcome: "ci_failed" }]);
+      await turn(n + 1);
+    }
+    forge.setChecks(repo, await head(), failing);
+    expect(await kiln.followThrough.check(kiln.workflow.get(wi.id)!)).toEqual([{ pr: "acme/web#1", outcome: "attempts_exhausted" }]);
+    expect(await kiln.followThrough.check(kiln.workflow.get(wi.id)!)).toEqual([]);
+  });
+
+  it("leaves a merged pull request alone", async () => {
+    const { kiln, forge, wi, head } = await session();
+    forge.setChecks(repo, await head(), failing);
+    await forge.merge(repo, wi.pr!.number, "alice");
+    expect(await kiln.followThrough.check(wi)).toEqual([]);
+  });
+});

@@ -1592,7 +1592,7 @@ export class Workflow {
       ? { prompt: messages, attachments: await this.linearUploads(wi, [messages]) }
       : await this.sessionBrief(wi, first ? undefined : { author: s.pending.map((m) => m.by).join(", "), text: messages }, first ? this.briefing(wi) : cold);
     const prompt = brief.prompt;
-    wi.session = { ...s, turns: s.turns + 1, pending: [] };
+    wi.session = { ...s, turns: s.turns + 1, pending: [], prAttempts: 0, prRetryAt: undefined };
     wi.blockedReason = undefined;
     if (wi.state !== "building") wi = this.move(wi, "building", first ? "session started" : "session continued");
     else this.save(wi);

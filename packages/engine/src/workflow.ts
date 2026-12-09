@@ -20,7 +20,7 @@ export type StageKind = "triage" | "spec" | "build" | "verify" | "review" | "pre
 export type PlanStage = PipelineStage & { kind: StageKind };
 type Plan = { mode: "pipeline" | "foreman" | "direct" | "blueprint" | "agent" | "session"; stages: PlanStage[]; cursor: number };
 /** A session work item (ADR-021): turns run so far, Claude's session id, and messages waiting for the next turn. */
-type SessionState = { turns: number; harnessSessionId?: string; pending: { by: string; text: string }[]; prAttempts?: number };
+type SessionState = { turns: number; harnessSessionId?: string; pending: { by: string; text: string }[]; prAttempts?: number; prRetryAt?: string };
 type Item = WorkItem & { plan?: Plan; session?: SessionState; pendingDiff?: { additions: number; deletions: number; files: number } };
 
 const TYPE_TO_KIND: Record<string, StageKind> = {
@@ -42,8 +42,8 @@ class StoppedError extends Error {}
 const STAGE_RETRY_MS = [1, 2, 5, 10, 20, 30].map((m) => m * 60_000);
 /** How many restarts in a row may cut off the same stage before the task stops instead of picking up again. */
 const RESTART_RESUMES = 2;
-/** How many times Kiln tries to open a session's pull request before it leaves the failure message standing. */
-const SESSION_PR_TRIES = 3;
+/** Waits before Kiln tries again to open a session's pull request (1, 5, 15 minutes); past the last one it stops. */
+const SESSION_PR_RETRY_MS = [1, 5, 15].map((m) => m * 60_000);
 
 function specFrom(wi: WorkItem, res: SpecResult, run: Run): NonNullable<WorkItem["spec"]> {
   return {
@@ -108,8 +108,6 @@ export class Workflow {
   private readonly locks = new Map<string, Promise<void>>();
   /** Work items being cancelled right now. */
   private readonly cancelling = new Set<string>();
-  /** Session work items whose pull request is being opened right now. */
-  private readonly openingPr = new Set<string>();
 
   constructor(private readonly k: Kiln) {}
 
@@ -1351,13 +1349,22 @@ export class Workflow {
     return [...seen];
   }
 
+  /** Apply `change` to `wi` and to the stored copy, and save the stored copy, so changes others saved meanwhile stay. */
+  private updateStored(wi: Item, change: (x: Item) => void) {
+    change(wi);
+    const stored = this.get(wi.id) as Item | undefined;
+    if (!stored || stored === wi) return this.save(wi);
+    change(stored);
+    this.save(stored);
+  }
+
   /**
    * One pull request per changed repository the branch was pushed to, each listing its siblings
    * (ADR-020). A repository a run changed outside the set joins it. Returns the first one.
    */
-  private async ensurePullRequest(wi: Item, draft: boolean) {
+  private async ensurePullRequest(wi: Item, draft: boolean, fail?: (message: string) => void) {
     if (!this.hasBranch(wi)) return undefined;
-    if (!this.changeSets(wi)) return this.ensureOnePullRequest(wi, this.repoOf(wi), draft);
+    if (!this.changeSets(wi)) return this.ensureOnePullRequest(wi, this.repoOf(wi), draft, fail);
     for (const key of this.pushedRepos(wi)) {
       if (this.repoByKey(wi, key) && joinChangeSet(wi, key) && changedRepos(wi).length > 1) this.say(wi, "foreman", "foreman", `${key} changed too; it joins the change set.`);
     }
@@ -1367,16 +1374,18 @@ export class Workflow {
     for (const key of changedRepos(wi)) {
       const repo = this.repoByKey(wi, key);
       if (!repo || (!prFor(wi, key) && !pushed.has(key.toLowerCase()))) continue;
-      const pr = await this.ensureOnePullRequest(wi, repo, draft);
+      const pr = await this.ensureOnePullRequest(wi, repo, draft, fail);
       first ??= pr;
     }
     // A pull request joined: every one lists it (the first ones were opened before it existed).
     if ((wi.prs ?? []).length > before && (wi.prs ?? []).length > 1) await this.updatePrBodies(wi);
-    this.save(wi);
+    const { repos, prs, pr } = wi;
+    this.updateStored(wi, (x) => Object.assign(x, { repos, prs, pr }));
     return first;
   }
 
-  private async ensureOnePullRequest(wi: Item, repo: ReturnType<Workflow["repoOf"]>, draft: boolean) {
+  /** Opens or updates one pull request. `fail` takes the error instead of the task's conversation. */
+  private async ensureOnePullRequest(wi: Item, repo: ReturnType<Workflow["repoOf"]>, draft: boolean, fail?: (message: string) => void) {
     const key = `${repo.owner}/${repo.name}`;
     const alias = this.resolved(wi).factory.alias ?? wi.factory;
     const body = this.prBody(wi, key);
@@ -1391,14 +1400,18 @@ export class Workflow {
       const base = wi.repos?.find((r) => r.repo.toLowerCase() === key.toLowerCase())?.base;
       const pr = await this.forgeOf(repo).openPullRequest({ repo, head: branch, ...(base ? { base } : {}), title: title ?? wi.title, body, labels: [`factory:${alias}`], draft });
       const d = (wi.prs ?? []).length ? undefined : wi.pendingDiff;
-      upsertPr(wi, { repo: pr.repo, number: pr.number, url: pr.url, openedAt: this.k.clock.now().toISOString(), ...(d ? { additions: d.additions, deletions: d.deletions, changedFiles: d.files, commits: 1 } : {}) });
-      if (d) delete wi.pendingDiff;
-      this.save(wi);
+      const openedAt = this.k.clock.now().toISOString();
+      // Recorded on the stored item too: a message that arrived during the forge call is kept.
+      this.updateStored(wi, (x) => {
+        upsertPr(x, { repo: pr.repo, number: pr.number, url: pr.url, openedAt, ...(d ? { additions: d.additions, deletions: d.deletions, changedFiles: d.files, commits: 1 } : {}) });
+        if (d) delete x.pendingDiff;
+      });
       this.k.bus.publish("pull_request.opened", { workItemId: wi.id, repo: pr.repo, number: pr.number, url: pr.url, branch });
       return pr;
     } catch (err) {
-      this.say(wi, "kiln", "system", `Could not open a pull request in ${key}: ${err instanceof Error ? err.message : String(err)}`);
-      this.save(wi);
+      const message = `Could not open a pull request in ${key}: ${err instanceof Error ? err.message : String(err)}`;
+      if (fail) fail(message);
+      else this.updateStored(wi, (x) => this.say(x, "kiln", "system", message));
       return undefined;
     }
   }
@@ -1610,8 +1623,9 @@ export class Workflow {
     Object.assign(wi, fresh);
     const stopped = run.status === "cancelled" || run.status === "blocked";
     if (!stopped && this.hasBranch(wi)) {
-      const pr = await this.ensurePullRequest(wi, true);
-      this.notePullRequest(wi, run, pr);
+      let error = "";
+      const pr = await this.ensurePullRequest(wi, true, (m) => (error = m));
+      this.notePullRequest(wi.id, run, pr, error);
     }
     const answer = stopped
       ? `Stopped. Send a message to continue.`
@@ -1625,36 +1639,65 @@ export class Workflow {
     return (this.get(wi.id) as Item).session?.pending.length ? "continue" : "done";
   }
 
-  /** Show the session's pull request on the run that pushed to it, and count a failed try to open it. */
-  private notePullRequest(wi: Item, run: Run, pr: { repo: string; number: number; url: string } | undefined) {
+  /**
+   * After a try to open the session's pull request: show it on the run that pushed, or schedule the next try. The
+   * task says so once, on the first failure, and again when Kiln stops trying.
+   */
+  private notePullRequest(id: string, run: Run | undefined, pr: { repo: string; number: number; url: string } | undefined, error: string) {
     if (pr) {
-      if (!this.k.runs.get(run.id)?.artifacts.some((a) => a.kind === "pr" && a.url === pr.url)) this.k.runs.addArtifact(run.id, { kind: "pr", name: `${pr.repo}#${pr.number}`, url: pr.url });
+      if (run && !this.k.runs.get(run.id)?.artifacts.some((a) => a.kind === "pr" && a.url === pr.url)) this.k.runs.addArtifact(run.id, { kind: "pr", name: `${pr.repo}#${pr.number}`, url: pr.url });
+      const done = this.get(id) as Item | undefined;
+      if (done?.session?.prAttempts) {
+        done.session = { ...done.session, prAttempts: 0, prRetryAt: undefined };
+        this.save(done);
+      }
       return;
     }
-    const fresh = this.get(wi.id) as Item | undefined;
-    if (!fresh?.session || fresh.pr) return;
-    fresh.session = { ...fresh.session, prAttempts: (fresh.session.prAttempts ?? 0) + 1 };
-    this.save(fresh);
+    const wi = this.get(id) as Item | undefined;
+    if (!wi?.session || wi.pr || !error) return;
+    const n = wi.session.prAttempts ?? 0;
+    const wait = (this.k.options.sessionPrRetryDelaysMs ?? SESSION_PR_RETRY_MS)[n];
+    wi.session = { ...wi.session, prAttempts: n + 1, prRetryAt: wait === undefined ? undefined : new Date(this.k.clock.now().getTime() + wait).toISOString() };
+    if (n === 0) this.say(wi, "kiln", "system", `${error}. Kiln tries again in a few minutes.`);
+    else if (wait === undefined) this.say(wi, "kiln", "system", `${error}. Kiln stopped trying; the next push or message tries again.`);
+    this.save(wi);
   }
 
   /**
    * A session whose branch is on the forge without a pull request gets its draft one: a follow-up on the run page or a
-   * subagent pushed after the turn ended, or opening it failed. Called when a run of the task finishes and on every
-   * tick; a failure is tried {@link SESSION_PR_TRIES} times. A turn in progress opens its own.
+   * subagent pushed after the turn ended, or opening it failed. `pushedBy` is a run of the task that just finished
+   * after pushing: it starts the tries over. On the tick (no run), a failed try is repeated after 1, 5 and 15
+   * minutes, then Kiln stops. Runs under the task's lock, so it never overlaps a turn; a turn opens its own.
    */
-  async ensureSessionPullRequest(id: string, run?: Run) {
-    const wi = this.get(id) as Item | undefined;
-    if (!wi || !this.isSession(wi) || wi.pr || !["handed_off", "blocked"].includes(wi.state)) return;
-    if ((wi.session?.prAttempts ?? 0) >= SESSION_PR_TRIES || this.openingPr.has(id) || !this.hasBranch(wi)) return;
-    const pushedBy = run ?? this.k.runs.list({ workItemId: id }).find((r) => ((r.result?.pushed as unknown[] | undefined) ?? []).length > 0);
-    this.openingPr.add(id);
-    try {
-      const pr = await this.ensurePullRequest(wi, true);
-      if (pushedBy) this.notePullRequest(wi, pushedBy, pr);
-      if (pr) await this.k.notify(this.get(id)!, `Pull request: ${pr.url}`);
-    } finally {
-      this.openingPr.delete(id);
+  ensureSessionPullRequest(id: string, pushedBy?: Run): Promise<void> {
+    const prev = this.locks.get(id) ?? Promise.resolve();
+    const next = prev.then(() => this.openSessionPullRequest(id, pushedBy));
+    this.locks.set(id, next.catch(() => undefined));
+    return next.finally(() => {
+      if (this.locks.get(id) === next) this.locks.delete(id);
+    });
+  }
+
+  private async openSessionPullRequest(id: string, pushedBy?: Run) {
+    let wi = this.get(id) as Item | undefined;
+    if (!wi || !this.isSession(wi) || wi.pr || !["handed_off", "blocked"].includes(wi.state) || !this.hasBranch(wi)) return;
+    if (pushedBy && wi.session?.prAttempts) {
+      wi.session = { ...wi.session, prAttempts: 0, prRetryAt: undefined };
+      this.save(wi);
     }
+    const s = wi.session;
+    if (!pushedBy && s?.prAttempts && (!s.prRetryAt || s.prRetryAt > this.k.clock.now().toISOString())) return;
+    const run =
+      pushedBy ??
+      this.k.runs
+        .list({ workItemId: id })
+        .filter((r) => ((r.result?.pushed as unknown[] | undefined) ?? []).length > 0)
+        .sort((a, b) => (b.finishedAt ?? b.startedAt ?? "").localeCompare(a.finishedAt ?? a.startedAt ?? ""))[0];
+    let error = "";
+    const pr = await this.ensurePullRequest(wi, true, (m) => (error = m));
+    this.notePullRequest(id, run, pr, error);
+    wi = this.get(id) as Item;
+    if (pr) await this.k.notify(wi, `Pull request: ${pr.url}`);
   }
 
   /** A person's message in a session: fed into the running turn, or the next turn's request. */

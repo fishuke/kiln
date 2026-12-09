@@ -20,7 +20,7 @@ import { Textarea } from "@/components/ui/textarea";
 import type { Connection } from "@/lib/api/factory-admin";
 import { modelLabel } from "@/lib/agent-catalog";
 import { toAlias, validateAlias } from "@/lib/alias";
-import { clearDraft, draftKey, loadDraft, saveDraft, type FactoryDraft } from "@/lib/factory-draft";
+import { clearDraft, draftKey, loadDraft, restoreStep, saveDraft, type FactoryDraft } from "@/lib/factory-draft";
 import { availableTemplates, MODEL_PRESETS, type AutomationTemplate, type WizardInput } from "@/lib/factory-template";
 import { cn } from "@/lib/utils";
 import { createFactoryFromWizard, testConnections, type ConnectionCheck } from "./actions";
@@ -101,7 +101,7 @@ function ConnectButton({ provider, connected, onLeave }: { provider: string; con
   );
 }
 
-export function CreateWizard({ connections, takenAliases, templates, team }: { connections: Connection[]; takenAliases: string[]; templates: AutomationTemplate[]; team?: string }) {
+export function CreateWizard({ connections, takenAliases, templates, team, user }: { connections: Connection[]; takenAliases: string[]; templates: AutomationTemplate[]; team?: string; user?: string }) {
   const router = useRouter();
   const [mode, setMode] = useState<"wizard" | "import">("wizard");
   const [step, setStep] = useState(0);
@@ -136,14 +136,14 @@ export function CreateWizard({ connections, takenAliases, templates, team }: { c
   const fileRef = useRef<HTMLInputElement>(null);
 
   // Keep what the person filled in while they leave to connect an integration (browser storage,
-  // per team). Restored after mount so server and client render the same.
-  const key = draftKey(team);
+  // per person and team). Restored after mount so server and client render the same.
+  const key = draftKey(team, user);
   const [restored, setRestored] = useState(false);
   const draft = (): FactoryDraft => ({ step, forge, repos, setup, name, alias, aliasTouched, description, avatarKey, flow, agents: chosenAgents, chat, tracker, selfImprovement, preset, models, automations, enableLearning, firstTask });
   useEffect(() => {
     const d = loadDraft(localStorage, key, Date.now());
     if (d) {
-      setStep(Math.min(d.step, STEPS.length - 2));
+      setStep(restoreStep(d.step, STEPS.length));
       setForge(d.forge);
       setRepos(d.repos);
       setSetup(d.setup);

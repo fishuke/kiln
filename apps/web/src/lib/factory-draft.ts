@@ -36,13 +36,26 @@ const Stored = z.object({ savedAt: z.number(), draft: FactoryDraftSchema });
 /** Minimal Storage, so tests can pass a Map-backed one. */
 export type DraftStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
-export function draftKey(team: string | undefined): string {
-  return `kiln:create-factory-draft:${team || "default"}`;
+const PREFIX = "kiln:create-factory-draft:";
+
+/** One draft per person and team, so someone else signing in on the same browser does not get it. */
+export function draftKey(team: string | undefined, user: string | undefined): string {
+  return `${PREFIX}${user || "anonymous"}:${team || "default"}`;
+}
+
+/** Drops `user:token@` from URLs, so a clone command with a token is not kept in browser storage. */
+export function stripCredentials(text: string): string {
+  return text.replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, "$1");
+}
+
+/** The step to come back to: never the last one, which runs the connection tests on the way in. */
+export function restoreStep(step: number, steps: number): number {
+  return Math.max(0, Math.min(step, steps - 2));
 }
 
 export function saveDraft(storage: DraftStorage, key: string, draft: FactoryDraft, now: number): void {
   try {
-    storage.setItem(key, JSON.stringify({ savedAt: now, draft }));
+    storage.setItem(key, JSON.stringify({ savedAt: now, draft: { ...draft, setup: stripCredentials(draft.setup) } }));
   } catch {
     // Storage full or blocked: the form still works, it just isn't kept.
   }
@@ -74,6 +87,20 @@ export function loadDraft(storage: DraftStorage, key: string, now: number): Fact
 export function clearDraft(storage: DraftStorage, key: string): void {
   try {
     storage.removeItem(key);
+  } catch {
+    // Nothing to do.
+  }
+}
+
+/** Removes every saved draft in this browser (at sign-out). */
+export function clearAllDrafts(storage: Pick<Storage, "length" | "key" | "removeItem">): void {
+  try {
+    const keys: string[] = [];
+    for (let i = 0; i < storage.length; i++) {
+      const k = storage.key(i);
+      if (k?.startsWith(PREFIX)) keys.push(k);
+    }
+    for (const k of keys) storage.removeItem(k);
   } catch {
     // Nothing to do.
   }

@@ -12,8 +12,8 @@ import { useAction } from "@/components/kiln/use-action";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
-import { RETURN_KEY, returnLabel, safeReturnPath } from "@/lib/return-path";
-import { webhookUrl, type IntegrationSpec, type IntegrationState } from "@/lib/integration-catalog";
+import { clearReturnPath, loadReturnPath, returnLabel, safeReturnPath, saveReturnPath } from "@/lib/return-path";
+import { initialPanel, webhookUrl, type IntegrationSpec, type IntegrationState } from "@/lib/integration-catalog";
 import { completeConnect, createGitHubApp, disconnectProvider, removeGitHubApp, startConnect, testConnect } from "./actions";
 
 export type Row = {
@@ -47,22 +47,19 @@ type GitHubApp = { slug: string; owner?: string; installationId?: string; instal
 export function IntegrationsList({ rows, publicUrl, canAdmin, connectionsApi, githubApps = [] }: { rows: Row[]; publicUrl: string; canAdmin: boolean; connectionsApi: boolean; githubApps?: GitHubApp[] }) {
   const sp = useSearchParams();
   // ?open=<id> (or ?connect=<id>) opens that integration's panel (Studio's "Add repository" links to ?open=github).
-  const [open, setOpen] = useState<string | undefined>(() => {
-    const id = sp.get("open") ?? sp.get("connect");
-    return id && rows.some((r) => r.spec.id === id) ? id : undefined;
-  });
+  const [open, setOpen] = useState<string | undefined>(() => initialPanel(sp, rows.map((r) => r.spec.id)));
   const [removing, setRemoving] = useState<Row>();
   const [pending, run] = useAction();
   const router = useRouter();
   const path = usePathname();
 
-  // ?return=/create (the factory wizard) gets a link back. Kept in the tab's session storage because
-  // an OAuth round trip comes back here without the query.
+  // ?return=/create (the factory wizard) gets a link back. Kept in the tab's session storage for an
+  // hour because an OAuth round trip comes back here without the query.
   const [returnTo, setReturnTo] = useState<string | null>(null);
   useEffect(() => {
     const fromQuery = safeReturnPath(sp.get("return"));
-    if (fromQuery) sessionStorage.setItem(RETURN_KEY, fromQuery);
-    setReturnTo(fromQuery ?? safeReturnPath(sessionStorage.getItem(RETURN_KEY)));
+    if (fromQuery) saveReturnPath(sessionStorage, fromQuery, Date.now());
+    setReturnTo(fromQuery ?? loadReturnPath(sessionStorage, Date.now()));
   }, [sp]);
 
   // OAuth providers send people back here with ?provider=…&connected=1 or &error=…
@@ -70,8 +67,16 @@ export function IntegrationsList({ rows, publicUrl, canAdmin, connectionsApi, gi
     const provider = sp.get("provider");
     if (!provider) return;
     const name = rows.find((r) => r.spec.connection === provider)?.spec.name ?? provider;
-    if (sp.get("connected")) toast.success(`${name} connected`);
-    else if (sp.get("error")) toast.error(`${name}: ${sp.get("error")}`);
+    if (sp.get("connected")) {
+      toast.success(`${name} connected`);
+      // Came from the factory wizard: go straight back to it, and stop offering the link.
+      const back = loadReturnPath(sessionStorage, Date.now());
+      if (back) {
+        clearReturnPath(sessionStorage);
+        router.replace(back);
+        return;
+      }
+    } else if (sp.get("error")) toast.error(`${name}: ${sp.get("error")}`);
     router.replace(path);
   }, [sp, rows, router, path]);
 
@@ -94,7 +99,7 @@ export function IntegrationsList({ rows, publicUrl, canAdmin, connectionsApi, gi
       {returnTo && (
         <div className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-violet-200 bg-violet-50/60 px-4 py-3 text-sm dark:border-violet-500/30 dark:bg-violet-500/10">
           <span className="text-muted-foreground">{returnTo.startsWith("/create") ? "Your factory setup is saved. " : ""}Go back when you are done connecting.</span>
-          <Button variant="outline" size="sm" render={<Link href={returnTo} onClick={() => sessionStorage.removeItem(RETURN_KEY)} />} nativeButton={false}>
+          <Button variant="outline" size="sm" render={<Link href={returnTo} onClick={() => clearReturnPath(sessionStorage)} />} nativeButton={false}>
             <ArrowLeft /> {returnLabel(returnTo)}
           </Button>
         </div>

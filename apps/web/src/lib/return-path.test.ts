@@ -1,15 +1,62 @@
 import { describe, expect, it } from "vitest";
-import { returnLabel, safeReturnPath } from "./return-path";
+import { clearReturnPath, loadReturnPath, RETURN_TTL_MS, returnLabel, safeReturnPath, saveReturnPath } from "./return-path";
+
+function memory() {
+  const map = new Map<string, string>();
+  return { map, getItem: (k: string) => map.get(k) ?? null, setItem: (k: string, v: string) => void map.set(k, v), removeItem: (k: string) => void map.delete(k) };
+}
 
 describe("safeReturnPath", () => {
-  it("accepts same-site paths only", () => {
+  it("accepts same-site paths", () => {
     expect(safeReturnPath("/create")).toBe("/create");
-    expect(safeReturnPath("/f/web/settings?tab=1")).toBe("/f/web/settings?tab=1");
-    for (const bad of [null, undefined, "", "create", "https://evil.test", "//evil.test", "/\\evil.test"]) expect(safeReturnPath(bad)).toBeNull();
+    expect(safeReturnPath("/f/web/settings?tab=1#top")).toBe("/f/web/settings?tab=1#top");
+  });
+
+  it("refuses anything a browser could turn into another site", () => {
+    const hostile = [
+      null,
+      undefined,
+      "",
+      "create",
+      "https://evil.test",
+      "javascript:alert(1)",
+      "//evil.test",
+      "/\\evil.test",
+      "/\t/evil.test",
+      "/\n/evil.test",
+      "/\r/evil.test",
+      "/%09/evil.test",
+      "/%5Cevil.test",
+      "/%5cevil.test",
+      "/create\\..\\evil",
+      "/f/web/\\evil.test",
+    ];
+    for (const bad of hostile) expect(safeReturnPath(bad), JSON.stringify(bad)).toBeNull();
   });
 
   it("names the factory setup", () => {
     expect(returnLabel("/create")).toBe("Back to factory setup");
     expect(returnLabel("/f/web")).toBe("Back");
+  });
+});
+
+describe("saved return path", () => {
+  it("is offered for an hour, then dropped", () => {
+    const s = memory();
+    saveReturnPath(s, "/create", 0);
+    expect(loadReturnPath(s, RETURN_TTL_MS)).toBe("/create");
+    expect(loadReturnPath(s, RETURN_TTL_MS + 1)).toBeNull();
+    expect(s.map.size).toBe(0);
+  });
+
+  it("is dropped when cleared, broken or unsafe", () => {
+    const s = memory();
+    saveReturnPath(s, "/create", 0);
+    clearReturnPath(s);
+    expect(loadReturnPath(s, 0)).toBeNull();
+    s.setItem("kiln:integrations-return", "{nope");
+    expect(loadReturnPath(s, 0)).toBeNull();
+    s.setItem("kiln:integrations-return", JSON.stringify({ path: "/\t/evil.test", at: 0 }));
+    expect(loadReturnPath(s, 0)).toBeNull();
   });
 });

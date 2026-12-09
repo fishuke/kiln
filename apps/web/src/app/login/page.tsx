@@ -4,6 +4,7 @@ import { AuthLink, AuthShell, CredentialsForm, GitHubButton, OrDivider } from "@
 import { api, safe } from "@/lib/kiln";
 import { safeNext } from "@/lib/session";
 import { githubLogin, login } from "./actions";
+import { ClearBrowserDrafts } from "./clear-browser-drafts";
 
 export const metadata: Metadata = { title: "Log in" };
 
@@ -27,6 +28,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
         )
       }
     >
+      <ClearBrowserDrafts />
       {sp.error && <p className="mb-4 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">{sp.error}</p>}
       {providers.github && (
         <>

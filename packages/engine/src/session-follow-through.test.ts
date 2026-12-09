@@ -98,7 +98,7 @@ describe("session follow-through: merge conflicts and stale branches", () => {
     const prompt = harness.started[1]!.prompt;
     expect(prompt).toContain("<merge_conflict_notification>");
     expect(prompt).toContain("<base>main</base>");
-    expect(prompt).toContain("Do not rebase or force push");
+    expect(prompt).toContain("Do not rebase or rewrite history");
     expect(kiln.workflow.get(wi.id)!.conversation.some((c) => c.from === "kiln" && c.text === "acme/web#1 has merge conflicts with main. Bringing main in.")).toBe(true);
     forge.setMergeable(repo, wi.pr!.number, true, "clean");
     expect(await kiln.followThrough.check(kiln.workflow.get(wi.id)!)).toEqual([]);

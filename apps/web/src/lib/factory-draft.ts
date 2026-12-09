@@ -3,13 +3,13 @@ import { z } from "zod";
 /**
  * What the create-factory wizard keeps while the person leaves it to connect an integration,
  * so the form is filled in again when they come back. Cleared once the factory is created.
+ * The custom setup commands are never kept: they are free text that can hold tokens.
  */
 const forge = z.enum(["github", "gitlab", "azure_devops", "bitbucket", "none"]);
 export const FactoryDraftSchema = z.object({
   step: z.number().int().min(0),
   forge: forge.nullable(),
   repos: z.array(z.object({ owner: z.string(), name: z.string() })),
-  setup: z.string(),
   name: z.string(),
   alias: z.string(),
   aliasTouched: z.boolean(),
@@ -43,19 +43,25 @@ export function draftKey(team: string | undefined, user: string | undefined): st
   return `${PREFIX}${user || "anonymous"}:${team || "default"}`;
 }
 
-/** Drops `user:token@` from URLs, so a clone command with a token is not kept in browser storage. */
-export function stripCredentials(text: string): string {
-  return text.replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, "$1");
-}
-
 /** The step to come back to: never the last one, which runs the connection tests on the way in. */
 export function restoreStep(step: number, steps: number): number {
   return Math.max(0, Math.min(step, steps - 2));
 }
 
+/** One setter per draft field, as the wizard's state hooks give them. */
+export type DraftSetters = { [K in keyof FactoryDraft]: (value: FactoryDraft[K]) => void };
+
+/** Puts a restored draft back into the wizard: every field, and the step it was left on. */
+export function applyDraft(draft: FactoryDraft, set: DraftSetters, steps: number): void {
+  for (const k of Object.keys(set) as (keyof FactoryDraft)[]) {
+    const value = k === "step" ? restoreStep(draft.step, steps) : draft[k];
+    (set[k] as (v: unknown) => void)(value);
+  }
+}
+
 export function saveDraft(storage: DraftStorage, key: string, draft: FactoryDraft, now: number): void {
   try {
-    storage.setItem(key, JSON.stringify({ savedAt: now, draft: { ...draft, setup: stripCredentials(draft.setup) } }));
+    storage.setItem(key, JSON.stringify({ savedAt: now, draft: FactoryDraftSchema.parse(draft) }));
   } catch {
     // Storage full or blocked: the form still works, it just isn't kept.
   }

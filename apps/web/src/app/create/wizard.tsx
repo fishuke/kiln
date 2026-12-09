@@ -20,7 +20,7 @@ import { Textarea } from "@/components/ui/textarea";
 import type { Connection } from "@/lib/api/factory-admin";
 import { modelLabel } from "@/lib/agent-catalog";
 import { toAlias, validateAlias } from "@/lib/alias";
-import { clearDraft, draftKey, loadDraft, restoreStep, saveDraft, type FactoryDraft } from "@/lib/factory-draft";
+import { applyDraft, clearDraft, draftKey, loadDraft, saveDraft, type FactoryDraft } from "@/lib/factory-draft";
 import { availableTemplates, MODEL_PRESETS, type AutomationTemplate, type WizardInput } from "@/lib/factory-template";
 import { cn } from "@/lib/utils";
 import { createFactoryFromWizard, testConnections, type ConnectionCheck } from "./actions";
@@ -139,36 +139,22 @@ export function CreateWizard({ connections, takenAliases, templates, team, user 
   // per person and team). Restored after mount so server and client render the same.
   const key = draftKey(team, user);
   const [restored, setRestored] = useState(false);
-  const draft = (): FactoryDraft => ({ step, forge, repos, setup, name, alias, aliasTouched, description, avatarKey, flow, agents: chosenAgents, chat, tracker, selfImprovement, preset, models, automations, enableLearning, firstTask });
+  const draft = (): FactoryDraft => ({ step, forge, repos, name, alias, aliasTouched, description, avatarKey, flow, agents: chosenAgents, chat, tracker, selfImprovement, preset, models, automations, enableLearning, firstTask });
   useEffect(() => {
     const d = loadDraft(localStorage, key, Date.now());
     if (d) {
-      setStep(restoreStep(d.step, STEPS.length));
-      setForge(d.forge);
-      setRepos(d.repos);
-      setSetup(d.setup);
-      setName(d.name);
-      setAlias(d.alias);
-      setAliasTouched(d.aliasTouched);
-      setDescription(d.description);
-      setAvatarKey(d.avatarKey);
-      setFlow(d.flow);
-      setAgents(d.agents);
-      setChat(d.chat);
-      setTracker(d.tracker);
-      setSelfImprovement(d.selfImprovement);
-      setPreset(d.preset);
-      setModels(d.models);
-      setAutomations(d.automations);
-      setEnableLearning(d.enableLearning);
-      setFirstTask(d.firstTask);
+      applyDraft(
+        d,
+        { step: setStep, forge: setForge, repos: setRepos, name: setName, alias: setAlias, aliasTouched: setAliasTouched, description: setDescription, avatarKey: setAvatarKey, flow: setFlow, agents: setAgents, chat: setChat, tracker: setTracker, selfImprovement: setSelfImprovement, preset: setPreset, models: setModels, automations: setAutomations, enableLearning: setEnableLearning, firstTask: setFirstTask },
+        STEPS.length,
+      );
     }
     setRestored(true);
   }, [key]);
   useEffect(() => {
     if (restored) saveDraft(localStorage, key, draft(), Date.now());
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [restored, key, step, forge, repos, setup, name, alias, aliasTouched, description, avatarKey, flow, chosenAgents, chat, tracker, selfImprovement, preset, models, automations, enableLearning, firstTask]);
+  }, [restored, key, step, forge, repos, name, alias, aliasTouched, description, avatarKey, flow, chosenAgents, chat, tracker, selfImprovement, preset, models, automations, enableLearning, firstTask]);
   /** Save now, before a link takes the person to another page. */
   const keepDraft = (patch: Partial<FactoryDraft> = {}) => saveDraft(localStorage, key, { ...draft(), ...patch }, Date.now());
 

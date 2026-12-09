@@ -43,7 +43,7 @@ The create factory wizard has a Connect button next to each code host, chat app 
 
 - After an OAuth connection, Kiln takes you straight back to the wizard. For providers you set up by pasting fields, use the "Back to factory setup" link at the top of the integrations page.
 - The draft is kept per person and team for 24 hours. It is cleared when the factory is created, when you press Exit and when you sign out.
-- Credentials in clone URLs in the setup commands (`https://user:token@host/...`) are not kept.
+- Custom setup commands are not kept, because they can hold tokens. Type them again when you come back.
 
 Kiln builds adapters from a connection's credentials as soon as it is connected, so you do not restart the server. Providers configured with environment variables work the same way and take precedence.
 

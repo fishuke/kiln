@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clearAllDrafts, clearDraft, draftKey, DRAFT_TTL_MS, loadDraft, restoreStep, saveDraft, stripCredentials, type DraftStorage, type FactoryDraft } from "./factory-draft";
+import { applyDraft, clearAllDrafts, clearDraft, draftKey, DRAFT_TTL_MS, loadDraft, restoreStep, saveDraft, type DraftSetters, type DraftStorage, type FactoryDraft } from "./factory-draft";
 
 function memory(): DraftStorage & { map: Map<string, string> } {
   const map = new Map<string, string>();
@@ -10,7 +10,6 @@ const draft: FactoryDraft = {
   step: 3,
   forge: "github",
   repos: [{ owner: "acme", name: "web" }],
-  setup: "",
   name: "Web",
   alias: "web",
   aliasTouched: false,
@@ -44,13 +43,20 @@ describe("factory draft", () => {
     expect(draftKey(undefined, undefined)).toBe("kiln:create-factory-draft:anonymous:default");
   });
 
-  it("does not keep credentials from the setup commands", () => {
+  it("never keeps the custom setup commands, which can hold tokens", () => {
     const s = memory();
     const key = draftKey("t", "u1");
-    saveDraft(s, key, { ...draft, setup: "git clone https://bot:ghp_secret@example.com/acme/app.git .\nnpm ci" }, 0);
+    const withSetup = { ...draft, setup: "GITHUB_TOKEN=ghp_secret npm ci" } as FactoryDraft;
+    saveDraft(s, key, withSetup, 0);
     expect(s.map.get(key)).not.toContain("ghp_secret");
-    expect(loadDraft(s, key, 0)?.setup).toBe("git clone https://example.com/acme/app.git .\nnpm ci");
-    expect(stripCredentials("see https://example.com/a@b and ssh://git@host/x")).toBe("see https://example.com/a@b and ssh://host/x");
+    expect(loadDraft(s, key, 0)).not.toHaveProperty("setup");
+  });
+
+  it("restores every field into the wizard", () => {
+    const got: Partial<FactoryDraft> = {};
+    const set = Object.fromEntries(Object.keys(draft).map((k) => [k, (v: unknown) => void Object.assign(got, { [k]: v })])) as unknown as DraftSetters;
+    applyDraft({ ...draft, step: 8 }, set, 9);
+    expect(got).toEqual({ ...draft, step: 7 });
   });
 
   it("clears every draft at sign-out and leaves other settings", () => {

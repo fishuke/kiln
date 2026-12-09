@@ -7,21 +7,24 @@ export const RETURN_TTL_MS = 60 * 60 * 1000;
 const ORIGIN = "http://kiln.invalid";
 
 /**
- * The path when it is a same-site path such as `/create`, else null. Browsers drop tabs and newlines
- * and treat `\` as `/`, so any control character or backslash (raw or percent-encoded) is refused, and
- * the value must still resolve to this site after parsing (no `//host`, `/\host` or `/\t/host`).
+ * The path when it is a plain same-site path such as `/create`, else null. The value is parsed against
+ * a fixed origin and must come back unchanged: so `//host`, `/\host`, `/\t/host`, dot segments such as
+ * `/.//host` or `/%2e//host`, and any encoding a browser would normalise are all refused. Control
+ * characters, backslashes and their percent-encodings are refused outright as well.
  */
 export function safeReturnPath(value: string | null | undefined): string | null {
   if (!value || !value.startsWith("/") || value.startsWith("//")) return null;
-  if (/[\u0000-\u001f\u007f\\]/.test(value) || /%(?:[01][0-9a-f]|7f|5c)/i.test(value)) return null;
+  if (/[\u0000-\u001f\u007f\\]/.test(value) || /%(?:[01][0-9a-f]|7f|5c|2e)/i.test(value)) return null;
+  if (value.split(/[?#]/, 1)[0]!.split("/").some((seg) => seg === "." || seg === "..")) return null;
   let url: URL;
   try {
     url = new URL(value, ORIGIN);
   } catch {
     return null;
   }
-  if (url.origin !== ORIGIN) return null;
-  return `${url.pathname}${url.search}${url.hash}`;
+  const path = `${url.pathname}${url.search}${url.hash}`;
+  if (url.origin !== ORIGIN || path !== value || path.startsWith("//")) return null;
+  return path;
 }
 
 /** A label for the back link: the create wizard gets its own words. */

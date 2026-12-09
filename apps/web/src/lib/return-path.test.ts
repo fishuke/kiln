@@ -30,8 +30,26 @@ describe("safeReturnPath", () => {
       "/%5cevil.test",
       "/create\\..\\evil",
       "/f/web/\\evil.test",
+      "/.//evil.test",
+      "/..//evil.test",
+      "/%2e//evil.test",
+      "/%2E%2E//evil.test",
+      "/x/..//evil.test",
+      "/x/.././/evil.test",
+      "/./create",
+      "/create/..",
+      "/ /evil.test",
     ];
     for (const bad of hostile) expect(safeReturnPath(bad), JSON.stringify(bad)).toBeNull();
+  });
+
+  it("only ever returns a single-slash path on this site", () => {
+    for (const v of ["/create", "/f/a.b/settings", "/runs?x=..", "/x/.y/z"]) {
+      const out = safeReturnPath(v);
+      expect(out, v).toBe(v);
+      expect(new URL(out!, "https://kiln.example").origin).toBe("https://kiln.example");
+      expect(out!.startsWith("//")).toBe(false);
+    }
   });
 
   it("names the factory setup", () => {

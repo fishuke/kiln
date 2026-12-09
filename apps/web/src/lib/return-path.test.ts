@@ -44,7 +44,8 @@ describe("safeReturnPath", () => {
   });
 
   it("only ever returns a single-slash path on this site", () => {
-    for (const v of ["/create", "/f/a.b/settings", "/runs?x=..", "/x/.y/z"]) {
+    // "/.%2f/evil.test" is not a dot segment to WHATWG URL parsing: it stays a path on this site.
+    for (const v of ["/create", "/f/a.b/settings", "/runs?x=..", "/x/.y/z", "/.%2f/evil.test"]) {
       const out = safeReturnPath(v);
       expect(out, v).toBe(v);
       expect(new URL(out!, "https://kiln.example").origin).toBe("https://kiln.example");

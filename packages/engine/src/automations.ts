@@ -425,7 +425,7 @@ export class AutomationService {
         // A review on a session's pull request is the next message in the session (ADR-021).
         // A session's review is its next message; onReviewSubmitted dedupes redeliveries and records the first review.
         const author = String(d.author ?? "reviewer");
-        await this.k.workflow.onReviewSubmitted(d.repo, d.number, String(d.text ?? "changes requested"), this.k.workflow.isSession(wi) ? this.person("github", author) : author, undefined, "github");
+        await this.k.workflow.onReviewSubmitted(d.repo, d.number, String(d.text ?? "changes requested"), this.k.workflow.isSession(wi) ? this.person("github", author) : author, undefined, "github", author);
         return [wi.id];
       }
     }

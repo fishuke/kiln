@@ -2,6 +2,7 @@
  * What the review page shows for a task: a short answer to "what happened and can I approve it",
  * built from the work item and its runs. Pure, so it is tested without a server.
  */
+import { parsePrs } from "./run-tree";
 export type ProofMedia = { kind: "image" | "video"; name: string; url: string };
 export type Proof = {
   /** A before/after pair when the agent named its images that way. */
@@ -135,7 +136,8 @@ export function buildReviewModel(wi: ReviewWorkItemLike): ReviewModel {
     title: wi.title,
     state: wi.state,
     pr: wi.pr,
-    ...(wi.prs?.length ? { prs: wi.prs } : {}),
+    // Checked: the API's work item is not validated on the way in.
+    ...(parsePrs(wi).prs ? { prs: parsePrs(wi).prs } : {}),
     wrong: wi.triage?.summary,
     proof,
     checks,

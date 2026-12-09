@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { planView, type PlanLike, type TaskLike } from "./run-plan";
+import { parsePlan, planView, type PlanLike, type TaskLike } from "./run-plan";
 
 /**
  * The Runs list model. A work item is the root foreman run; the agent runs it started are its
@@ -309,7 +309,7 @@ export function buildRunRows(workItems: WorkItemLike[], runs: RunLike[]): RunRow
   const rows: RunRow[] = workItems.map((wi) => {
     const own = byWorkItem.get(wi.id) ?? [];
     const children = foldAttempts(own.map((r) => runRow(r, wi, byParent)), own);
-    const plan = planView({ state: wi.state, plan: wi.plan, runs: own, tasks: wi.tasks });
+    const plan = planView({ state: wi.state, plan: parsePlan(wi), runs: own, tasks: wi.tasks });
     const prs = parsePrs(wi);
     const note = workItemStatusNote({ state: wi.state, blockedReason: wi.blockedReason, ...prs });
     const media = { images: 0, videos: 0 };
@@ -325,7 +325,7 @@ export function buildRunRows(workItems: WorkItemLike[], runs: RunLike[]): RunRow
       ...(note ? { statusNote: note } : {}),
       ...(plan ? { progress: `${plan.current ? `${plan.current} · ` : ""}${plan.done}/${plan.total}` } : {}),
       factory: wi.factory,
-      agent: workItemAgent(wi),
+      agent: workItemAgent({ plan: parsePlan(wi) }),
       source: wi.source.provider,
       creator: wi.requester,
       createdAt: wi.createdAt,

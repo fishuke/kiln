@@ -1859,7 +1859,12 @@ export class Workflow {
     this.say(wi, "kiln", "system", `${repo}#${number} was closed without merging. Reopen it, or tell me how to continue.`);
     this.save(wi);
     const at = this.k.clock.now().toISOString();
-    for (const g of this.k.gates.list({ workItemId: wi.id, state: "open" })) if (g.kind === "merge") this.k.store.put(C.gates, { ...g, state: "expired", decision: "closed", decidedBy: `forge:closed:${repo}#${number}`, decidedAt: at });
+    for (const g of this.k.gates.list({ workItemId: wi.id, state: "open" })) {
+      if (g.kind !== "merge") continue;
+      this.k.store.put(C.gates, { ...g, state: "expired", decision: "closed", decidedBy: `forge:closed:${repo}#${number}`, decidedAt: at });
+      this.k.bus.publish("gate.decided", { gateId: g.id, workItemId: wi.id, decision: "closed", by: `forge:closed:${repo}#${number}` });
+      this.k.audit("forge", "gate.expired", g.id, { reason: `${repo}#${number} closed without merging` });
+    }
     // Work in flight (a turn, a revision) finishes first: hand-off parks it then (see handoff and sessionTurn).
     if (wi.state === "handed_off" || wi.state === "blocked") this.parkClosed(wi.id);
     await this.k.notify(wi, `${repo}#${number} was closed; "${wi.title}" needs a person.`);
@@ -1975,10 +1980,11 @@ export class Workflow {
   }
 
   /** New review comments on a handed-off PR send the work back to implementation. */
-  async onReviewSubmitted(repo: string, number: number, text: string, by: string, body = text, via = "kiln") {
+  /** `login`: the reviewer's forge login, so a review made in Kiln and the forge's webhook for it are handled once. */
+  async onReviewSubmitted(repo: string, number: number, text: string, by: string, body = text, via = "kiln", login = by) {
     const wi = this.byPullRequest(repo, number);
     if (!wi || !isActive(wi.state)) return;
-    const key = `${by}:${body.trim()}`;
+    const key = `${login}:${body.trim()}`;
     if (wi.handledReviews?.includes(key)) return;
     this.update(wi.id, (w) => {
       w.handledReviews = [...(w.handledReviews ?? []), key].slice(-50);

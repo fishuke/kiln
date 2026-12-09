@@ -174,6 +174,15 @@ describe("task statuses: no dead ends (#56)", () => {
     expect(after.pr?.firstReviewAt).toBeDefined();
   });
 
+  it("a review made in Kiln and the forge's webhook for the same review run one turn", async () => {
+    const { kiln, start, turns } = session(edit);
+    const wi = await start();
+    // ReviewService.submit: the Kiln user's linked login, the text with its line comments, the review body.
+    await kiln.workflow.onReviewSubmitted(wi.pr!.repo, wi.pr!.number, "Rename the button.\n- a.ts:3: here", "ada", "Rename the button.", "kiln");
+    await kiln.automations.handle({ provider: "github", event: "pull_request_review_submitted", data: { repo: wi.pr!.repo, number: wi.pr!.number, text: "Rename the button.", author: "ada", review_state: "changes_requested" }, deliveryId: "k1" });
+    await turns(wi.id, 2);
+  });
+
   it("a forge review from someone the factory takes no follow-ups from does not steer the session", async () => {
     const { kiln, start, turns } = session(edit, "followUpPermission: RUN_CREATOR\n");
     const wi = await start();

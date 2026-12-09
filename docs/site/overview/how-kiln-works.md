@@ -80,14 +80,14 @@ The Runs list, the task page and the state pills show each task with one status:
 | Running | received, triaging, planning, building, reviewing | The agents are working. |
 | Needs you | awaiting_spec, awaiting_preview, blocked | A gate waits for a person, or the task is parked. The reason shows next to the status. |
 | To merge | handed_off, with an open pull request | The agents are done. A person reviews and merges the pull request. |
-| Answered | handed_off, with no open pull request | The agent answered or checked something without changing code, or a session waits for its next message. A reply continues it. **Mark done** in the task menu completes it. |
+| Answered | handed_off, with no open pull request | The agent answered or checked something without changing code, or a session waits for its next message. A reply continues it. **Mark done** in the task menu completes it; like confirming a merge, it needs the `decide:merge` permission. |
 | Done | complete | Merged, or confirmed by a person. |
 | Cancelled | cancelled | A person cancelled it, or it was folded into another task. |
 | Failed | failed | The work cannot continue. |
 
 A session task shows its agent in the header, not the foreman: no foreman runs in a session. Stop is offered while work runs. A task that waits for a person is marked done, or cancelled, from the task menu.
 
-In a session, a message from any channel (the web, Slack, Linear, a review in Kiln or on the pull request) starts the next turn. A session that Kiln parked, for example after a restart, continues on a message or on **Retry**.
+In a session, a message from any channel (the web, Slack, Linear, a review in Kiln or on the pull request) starts the next turn, from anyone the factory's [follow-up permission](../developer-tools/tasks-and-runs.md#talking-to-a-run) allows; a review on Kiln's review page always does. A session that Kiln parked, for example after a restart, continues on a message or on **Retry**.
 
 ## Where people decide
 

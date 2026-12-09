@@ -95,4 +95,9 @@ describe("buildReviewModel", () => {
     const m = buildReviewModel({ id: "wi_3", title: "t", state: "handed_off", createdAt: "2026-11-09T15:06:00Z", runs: [], pr: merged, prs: [merged, open] });
     expect(stateLabel(m.state, { pr: m.pr, prs: m.prs })).toBe("To merge");
   });
+
+  it("drops malformed pull requests of a change set", () => {
+    const m = buildReviewModel({ id: "wi_4", title: "t", state: "handed_off", createdAt: "2026-11-09T15:06:00Z", runs: [], prs: [{ repo: "o/web", number: "2" } as never] });
+    expect(m.prs).toBeUndefined();
+  });
 });

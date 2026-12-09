@@ -135,10 +135,28 @@ export function workItemStatusNote(wi: Pick<WorkItemLike, "state" | "blockedReas
   return "Reply to continue, or mark it done";
 }
 
-/** What a person can do from the task menu while it waits for them: confirm the merge landed or mark it done, or cancel. */
-export function waitingActions(wi: { state: string } & PrsLike): ("confirm_landed" | "mark_done" | "cancel")[] {
+/**
+ * What a person can do from the task menu while it waits for them: confirm the merge landed or mark it done (both need
+ * decide:merge on the factory, `canDecideMerge`), or cancel.
+ */
+export function waitingActions(wi: { state: string } & PrsLike, canDecideMerge = true): ("confirm_landed" | "mark_done" | "cancel")[] {
   if (wi.state !== "handed_off") return [];
-  return [openPrs(wi).length ? "confirm_landed" : "mark_done", "cancel"];
+  return [...(canDecideMerge ? [openPrs(wi).length ? ("confirm_landed" as const) : ("mark_done" as const)] : []), "cancel"];
+}
+
+/**
+ * Whether you may confirm a task done (decide:merge): a team owner or admin, any factory role (User, Editor and Admin all
+ * hold it), or a token grant for this factory. Unknown (no /me) counts as yes: the API still checks.
+ */
+export function canDecideMerge(me: { role?: string; factoryRoles?: Record<string, string>; grants?: { scope: string; factory: string }[] } | undefined, factory: string): boolean {
+  if (!me) return true;
+  if (me.role === "owner" || me.role === "admin" || me.factoryRoles?.[factory]) return true;
+  return Boolean(me.grants?.some((g) => (g.scope === "decide:merge" || g.scope === "admin") && (g.factory === factory || g.factory === "*")));
+}
+
+/** Stop is for work in flight: a task running, or parked at a stage; one waiting for a person is marked done or cancelled instead. */
+export function canStopTask(status: RunStatus, hasLiveRun: boolean): boolean {
+  return status === "running" || status === "blocked" || hasLiveRun;
 }
 
 /** Who works a task: a session's own agent (no foreman runs in one), otherwise the foreman. */

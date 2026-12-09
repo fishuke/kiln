@@ -131,13 +131,14 @@ export function buildReviewModel(wi: ReviewWorkItemLike): ReviewModel {
   const checks = checkLines(verify?.result);
   if (wi.review) checks.push({ ok: wi.review.verdict === "accepted", text: wi.review.verdict === "accepted" ? "Review agent accepted" : `Review agent: ${wi.review.verdict}` });
   const last = runs.at(-1);
+  const checked = parsePrs(wi);
   return {
     id: wi.id,
     title: wi.title,
     state: wi.state,
-    pr: wi.pr,
-    // Checked: the API's work item is not validated on the way in.
-    ...(parsePrs(wi).prs ? { prs: parsePrs(wi).prs } : {}),
+    // Checked: the API's work item is not validated on the way in; a pull request that fails the check is left out.
+    ...(checked.pr && wi.pr ? { pr: wi.pr } : {}),
+    ...(checked.prs ? { prs: checked.prs } : {}),
     wrong: wi.triage?.summary,
     proof,
     checks,

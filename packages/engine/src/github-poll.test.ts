@@ -37,6 +37,13 @@ describe("GitHub poller", () => {
     expect(seen).toEqual([]); // the per-stream cursor suppresses the unchanged re-poll
   });
 
+  it("puts a task parked for a closed pull request back when polling sees the pull request open again (#56)", async () => {
+    const { kiln } = createTestKiln({ clock: new FakeClock() });
+    const reopened = vi.spyOn(kiln.workflow, "onPullRequestReopened");
+    await new GitHubPoller(kiln, fixtureApi()).poll();
+    expect(reopened).toHaveBeenCalledWith("acme/web", 2);
+  });
+
   it("feeds the same downstream pipeline the webhook uses (routeGitHubMentions + automations.handle)", async () => {
     const { kiln } = createTestKiln({ clock: new FakeClock() });
     const route = vi.spyOn(kiln.integrations, "routeGitHubMentions");

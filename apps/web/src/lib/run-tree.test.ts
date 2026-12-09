@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildRunRows, canCancel, DEFAULT_STATUSES, runSource, runTitle, filterRows, longDuration, mediaChipLabel, parseRunFilters, presetRange, relativeTime, runFiltersToQuery, shortDuration, sourceLabel, STATUS_LABEL, stepCount, parsePrs, waitingActions, workItemAgent, workItemStatus, workItemStatusNote, type RunLike, type WorkItemLike } from "./run-tree";
+import { buildRunRows, canCancel, DEFAULT_STATUSES, runSource, runTitle, filterRows, longDuration, mediaChipLabel, parseRunFilters, presetRange, relativeTime, runFiltersToQuery, shortDuration, sourceLabel, STATUS_LABEL, stepCount, parsePrs, waitingActions, canDecideMerge, canStopTask, workItemAgent, workItemStatus, workItemStatusNote, type RunLike, type WorkItemLike } from "./run-tree";
 import { stateLabel } from "./format";
 import { parsePlan } from "./run-plan";
 
@@ -84,6 +84,20 @@ describe("buildRunRows", () => {
     expect(waitingActions({ state: "handed_off" })).toEqual(["mark_done", "cancel"]);
     expect(waitingActions({ state: "handed_off", pr: { repo: "o/r", number: 7, url: "u" } })).toEqual(["confirm_landed", "cancel"]);
     expect(waitingActions({ state: "building", pr: { repo: "o/r", number: 7, url: "u" } })).toEqual([]);
+  });
+
+  it("offers Mark done only to people who may confirm it, and Stop only while work is in flight (#56)", () => {
+    expect(canDecideMerge(undefined, "web")).toBe(true);
+    expect(canDecideMerge({ role: "member", factoryRoles: { web: "user" }, grants: [] }, "web")).toBe(true);
+    expect(canDecideMerge({ role: "member", factoryRoles: {}, grants: [] }, "web")).toBe(false);
+    expect(canDecideMerge({ grants: [{ scope: "decide:merge", factory: "web" }] }, "web")).toBe(true);
+    expect(canDecideMerge({ role: "admin" }, "web")).toBe(true);
+    expect(waitingActions({ state: "handed_off" }, false)).toEqual(["cancel"]);
+    expect(canStopTask("running", false)).toBe(true);
+    expect(canStopTask("blocked", false)).toBe(true);
+    expect(canStopTask("answered", false)).toBe(false);
+    expect(canStopTask("awaiting_merge", false)).toBe(false);
+    expect(canStopTask("answered", true)).toBe(true);
   });
 
   it("reads a task's pull requests from the API with a schema", () => {

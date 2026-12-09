@@ -79,7 +79,7 @@ describe("reviewing in Kiln", () => {
     const before = implementRuns();
     expect(before).toBe(2);
     // The forge's webhook for the same review does not start a second revision.
-    await kiln.workflow.onReviewSubmitted("acme/web", wi.pr!.number, "Validate the email", "lead");
+    await kiln.workflow.onReviewSubmitted("acme/web", wi.pr!.number, "Validate the email", "lead", { via: "github", login: "lead", reviewId: forge.reviews[0]!.id });
     expect(implementRuns()).toBe(before);
     expect(kiln.workflow.get(wi.id)!.conversation.filter((m) => m.text.includes("Validate the email"))).toHaveLength(1);
   });

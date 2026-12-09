@@ -66,7 +66,7 @@ describe("task statuses: no dead ends (#56)", () => {
     // Only the requester may send follow-ups; a review is acted on anyway.
     const { kiln, harness, start, turns } = session(edit, "followUpPermission: RUN_CREATOR\n");
     const wi = await start();
-    await kiln.workflow.onReviewSubmitted(wi.pr!.repo, wi.pr!.number, "use a constant", "rev@acme.test");
+    await kiln.workflow.onReviewSubmitted(wi.pr!.repo, wi.pr!.number, "use a constant", "rev@acme.test", { via: "kiln" });
     const after = await turns(wi.id, 2);
     expect(harness.started[1]!.prompt).toContain("use a constant");
     expect(after.pr?.firstReviewAt).toBeDefined();
@@ -126,6 +126,32 @@ describe("task statuses: no dead ends (#56)", () => {
     expect(openMerge()).toHaveLength(1);
   });
 
+  it("closing and reopening a pull request keeps a block that had another reason (#56)", async () => {
+    const { kiln, start } = session(edit);
+    const wi = await start();
+    kiln.workflow.park(wi.id, "implement failed twice");
+    await kiln.workflow.onPullRequestClosed(wi.pr!.repo, wi.pr!.number);
+    expect(kiln.workflow.get(wi.id)!.blockedReason).toBe("implement failed twice");
+    await kiln.workflow.onPullRequestReopened(wi.pr!.repo, wi.pr!.number);
+    const after = kiln.workflow.get(wi.id)!;
+    expect(after.state).toBe("blocked");
+    expect(after.blockedReason).toBe("implement failed twice");
+  });
+
+  it("a message on a pipeline task answered without changes sends it back to work (#56)", async () => {
+    const harness = new FakeHarness(answer);
+    const { kiln } = createTestKiln({ forge: new FakeForge(), preview: false, harness: () => harness });
+    const wi = await kiln.workflow.create({ factory: "webapp", title: "How does login work?", body: "", source: { provider: "api" }, requester: "a@acme.test" });
+    await kiln.workflow.advance(wi.id);
+    expect(kiln.workflow.get(wi.id)!.state).toBe("handed_off");
+    expect(kiln.workflow.get(wi.id)!.pr).toBeUndefined();
+    const before = harness.started.length;
+    await kiln.workflow.message(wi.id, { by: "a@acme.test", text: "and the logout?", via: "web" });
+    await kiln.workflow.advance(wi.id);
+    expect(harness.started.length).toBeGreaterThan(before);
+    expect(harness.started.at(-1)!.prompt).toContain("and the logout?");
+  });
+
   it("a reopened pull request puts the task back to waiting for its merge, and a second close parks it again", async () => {
     const { kiln, start } = session(edit);
     const wi = await start();
@@ -178,9 +204,31 @@ describe("task statuses: no dead ends (#56)", () => {
     const { kiln, start, turns } = session(edit);
     const wi = await start();
     // ReviewService.submit: the Kiln user's linked login, the text with its line comments, the review body.
-    await kiln.workflow.onReviewSubmitted(wi.pr!.repo, wi.pr!.number, "Rename the button.\n- a.ts:3: here", "ada", "Rename the button.", "kiln");
+    await kiln.workflow.onReviewSubmitted(wi.pr!.repo, wi.pr!.number, "Rename the button.\n- a.ts:3: here", "ada", { via: "kiln", body: "Rename the button.", login: "ada" });
     await kiln.automations.handle({ provider: "github", event: "pull_request_review_submitted", data: { repo: wi.pr!.repo, number: wi.pr!.number, text: "Rename the button.", author: "ada", review_state: "changes_requested" }, deliveryId: "k1" });
     await turns(wi.id, 2);
+  });
+
+  it("a review declined from the forge is still acted on when made in Kiln, in either order, and each review runs once (#56)", async () => {
+    const { kiln, harness, start, turns } = session(edit, "followUpPermission: RUN_CREATOR\n");
+    const wi = await start();
+    const hook = (reviewId: number, text: string | undefined, deliveryId: string) =>
+      kiln.automations.handle({ provider: "github", event: "pull_request_review_submitted", data: { repo: wi.pr!.repo, number: wi.pr!.number, review_id: reviewId, text, author: "ada", review_state: "commented" }, deliveryId });
+    // The webhook arrives first and is declined (ada is not the requester); the Kiln submit for the same review runs.
+    await hook(7, "Rename the button.", "w7");
+    await turns(wi.id, 1);
+    await kiln.workflow.onReviewSubmitted(wi.pr!.repo, wi.pr!.number, "Rename the button.", "ada", { via: "kiln", body: "Rename the button.", login: "ada", reviewId: "7" });
+    await turns(wi.id, 2);
+    // Two line-comment-only reviews (empty body) made in Kiln are two reviews; their webhooks add nothing.
+    for (const id of ["8", "9"]) await kiln.workflow.onReviewSubmitted(wi.pr!.repo, wi.pr!.number, `- a.ts:${id}: here`, "ada", { via: "kiln", body: "", login: "ada", reviewId: id });
+    await kiln.workflow.advance(wi.id);
+    const prompts = harness.started.slice(2).map((h) => h.prompt).join("\n");
+    expect(prompts).toContain("a.ts:8");
+    expect(prompts).toContain("a.ts:9");
+    const n = harness.started.length;
+    await hook(8, undefined, "w8");
+    await hook(9, undefined, "w9");
+    await turns(wi.id, n);
   });
 
   it("a forge review from someone the factory takes no follow-ups from does not steer the session", async () => {

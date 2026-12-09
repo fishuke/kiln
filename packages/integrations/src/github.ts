@@ -110,7 +110,7 @@ export function normalizeGitHubEvents(eventName: string, payload: Payload, deliv
     case "pull_request_review": {
       if (payload.action !== "submitted") break;
       const text = payload.review?.body as string | undefined;
-      out.push(ev("pull_request_review_submitted", { ...prExtra, state: payload.review?.state, review_state: String(payload.review?.state ?? "").toLowerCase(), text, mentioned: mentionsIn(text) }));
+      out.push(ev("pull_request_review_submitted", { ...prExtra, review_id: payload.review?.id, state: payload.review?.state, review_state: String(payload.review?.state ?? "").toLowerCase(), text, mentioned: mentionsIn(text) }));
       break;
     }
     case "check_suite": {

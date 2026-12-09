@@ -4,7 +4,7 @@ import type { Run, Score, WorkItemDetail } from "@kiln/sdk-ts";
 import { api, safe } from "@/lib/kiln";
 import { agentLabel, agentTree, collectArtifacts, runTranscript, workItemNode, workItemTranscript, type GateView } from "@/lib/run-detail";
 import { parsePlan, planView } from "@/lib/run-plan";
-import { parsePrs, runSource, runStatus, runTitle, waitingActions, workItemAgent, workItemStatus } from "@/lib/run-tree";
+import { canDecideMerge, canStopTask, parsePrs, runSource, runStatus, runTitle, waitingActions, workItemAgent, workItemStatus } from "@/lib/run-tree";
 import type { RunDetailModel } from "./model";
 import { RunDetailView } from "./run-detail-view";
 
@@ -34,8 +34,8 @@ export default async function RunDetailPage({ params }: { params: Promise<{ id: 
   const { id } = await params;
   const d = await load(id);
   if (!d) notFound();
-  const factories = await safe(() => api.factories(), []);
-  const model = d.run ? await runModel(d.run, d.wi, factories) : await workItemModel(d.wi!, factories);
+  const [factories, me] = await Promise.all([safe(() => api.factories(), []), safe(() => api.me(), undefined)]);
+  const model = d.run ? await runModel(d.run, d.wi, factories) : await workItemModel(d.wi!, factories, me);
   return <RunDetailView model={model} />;
 }
 
@@ -69,7 +69,7 @@ function specView(wi: WorkItemDetail): RunDetailModel["spec"] {
   };
 }
 
-async function workItemModel(wi: WorkItemDetail, factories: { id: string; name: string }[]): Promise<RunDetailModel> {
+async function workItemModel(wi: WorkItemDetail, factories: { id: string; name: string }[], me?: Parameters<typeof canDecideMerge>[0]): Promise<RunDetailModel> {
   const prs = parsePrs(wi);
   const status = workItemStatus(wi.state, prs);
   const gates = wi.gates.map(gateView);
@@ -127,9 +127,8 @@ async function workItemModel(wi: WorkItemDetail, factories: { id: string; name: 
     triage: wi.triage,
     openGates: gates.filter((g) => g.state === "open"),
     plan,
-    workItem: { id: wi.id, state: wi.state, blockedReason: wi.blockedReason, branch: wi.branch, prUrl: wi.pr?.url, waiting: waitingActions({ state: wi.state, ...prs }), previewUrl: wi.previewUrl },
-    // Stop is for work in flight; a task that waits for a person is marked done or cancelled from the menu.
-    runActions: { canStop: status === "running" || status === "blocked" || Boolean(liveRun), canPause: false, canResume: false, canReplay: false, canBenchmark: false },
+    workItem: { id: wi.id, state: wi.state, blockedReason: wi.blockedReason, branch: wi.branch, prUrl: wi.pr?.url, waiting: waitingActions({ state: wi.state, ...prs }, canDecideMerge(me, wi.factory)), previewUrl: wi.previewUrl },
+    runActions: { canStop: canStopTask(status, Boolean(liveRun)), canPause: false, canResume: false, canReplay: false, canBenchmark: false },
     streamRunId: liveRun?.id,
   };
 }

@@ -303,8 +303,8 @@ export class Workflow {
       return this.get(id)!;
     }
     if (!input.fromRun && wi.state === "blocked" && !open.length) void this.resume(id, `resumed after a message from ${input.by}`);
-    // Waiting for its merge: a message is feedback on the pull request.
-    if (!input.fromRun && wi.state === "handed_off" && wi.pr) void this.revise(id, input.by, input.text);
+    // Waiting for its merge, or answered without changes: a message is feedback, and the work goes back to the build stage.
+    if (!input.fromRun && wi.state === "handed_off") void this.revise(id, input.by, input.text);
     return this.get(id)!;
   }
 
@@ -1671,7 +1671,8 @@ export class Workflow {
   /** A parked session (a restart, a failed turn) goes back to work on a message: its next turn runs. */
   private unparkSession(id: string, by: string) {
     const wi = this.get(id);
-    if (wi?.state !== "blocked") return;
+    // A gate still open (a question, a budget stop) or a closed pull request keeps it parked: that needs its own answer.
+    if (wi?.state !== "blocked" || this.k.gates.list({ workItemId: id, state: "open" }).length || this.closedPrs(wi).length) return;
     wi.blockedReason = undefined;
     this.move(wi, "handed_off", `continued by ${by}`);
   }
@@ -1875,12 +1876,13 @@ export class Workflow {
   async onPullRequestReopened(repo: string, number: number) {
     const wi = this.byPullRequest(repo, number) as Item | undefined;
     const prev = wi && prFor(wi, repo);
-    if (!wi || !isActive(wi.state) || !prev?.closedAt) return wi;
+    // Nothing to undo: the event is not this task's (automations may still act on it).
+    if (!wi || !isActive(wi.state) || !prev?.closedAt) return undefined;
     const closedAt = prev.closedAt;
     upsertPr(wi, { ...prev, closedAt: undefined });
     this.say(wi, "kiln", "system", `${repo}#${number} was reopened.`);
     this.save(wi);
-    if (wi.state !== "blocked" || !wi.blockedReason?.includes("closed without merging")) return this.get(wi.id);
+    if (wi.state !== "blocked" || !isClosedReason(wi.blockedReason)) return this.get(wi.id);
     if (this.closedPrs(wi).length) {
       this.parkClosed(wi.id);
       return this.get(wi.id);
@@ -1909,10 +1911,14 @@ export class Workflow {
       (wi.prs ?? []).length > 1
         ? `${names} was closed without merging; the change set cannot ship as a whole. Reopen it to continue, or cancel the task.`
         : `${names} was closed without merging. Reopen it to continue, or cancel the task.`;
-    if (wi.state === "blocked") this.update(id, (w) => {
-      w.blockedReason = reason;
-    });
-    else this.park(id, reason);
+    // Blocked for another reason (a question, a failure): that reason stays; this one shows once it is resolved.
+    if (wi.state === "blocked") {
+      if (isClosedReason(wi.blockedReason)) this.update(id, (w) => {
+        w.blockedReason = reason;
+      });
+      return;
+    }
+    this.park(id, reason);
   }
 
   /** What a spec retry can run on: the spec agent, its harness and configured model, the factory's routers and the model that wrote the spec. */
@@ -1980,20 +1986,26 @@ export class Workflow {
   }
 
   /** New review comments on a handed-off PR send the work back to implementation. */
-  /** `login`: the reviewer's forge login, so a review made in Kiln and the forge's webhook for it are handled once. */
-  async onReviewSubmitted(repo: string, number: number, text: string, by: string, body = text, via = "kiln", login = by) {
+  /**
+   * A review on a task's pull request. `via` says where it was made: "kiln" (Kiln's review page, by a signed-in person) or
+   * the forge. `reviewId` is the forge's id of the review, so the review made in Kiln and the forge's webhook for it are
+   * handled once, in either order; without it, the reviewer's forge `login` and the text.
+   */
+  async onReviewSubmitted(repo: string, number: number, text: string, by: string, opts: { via: string; body?: string; login?: string; reviewId?: string }) {
     const wi = this.byPullRequest(repo, number);
     if (!wi || !isActive(wi.state)) return;
-    const key = `${login}:${body.trim()}`;
+    const key = opts.reviewId ? `review:${opts.reviewId}` : `${opts.login ?? by}:${(opts.body || text).trim()}`;
     if (wi.handledReviews?.includes(key)) return;
+    const session = this.isSession(wi);
+    // A session takes a forge review like any message, under the factory's follow-up permission; one made in Kiln is acted on.
+    const acted = !session || opts.via === "kiln" || this.k.runs.mayFollowUpTask(wi, by);
     this.update(wi.id, (w) => {
-      w.handledReviews = [...(w.handledReviews ?? []), key].slice(-50);
+      // A declined review is not marked handled: the same review made in Kiln afterwards is still acted on.
+      if (acted) w.handledReviews = [...(w.handledReviews ?? []), key].slice(-50);
       if (w.pr && !w.pr.firstReviewAt) w.pr.firstReviewAt = this.k.clock.now().toISOString();
     });
-    // A review on a session's pull request is its next message. One made in Kiln is acted on, as for any task; one from the
-    // forge (where anyone may comment) passes the factory's follow-up permission like any message.
-    if (this.isSession(wi)) {
-      await this.sessionMessage(wi.id, by, `Pull request review: ${text}`, via, [], { review: via === "kiln" });
+    if (session) {
+      await this.sessionMessage(wi.id, by, `Pull request review: ${text}`, opts.via, [], { review: opts.via === "kiln" });
       return;
     }
     this.addMessage(wi.id, by, text);
@@ -2013,6 +2025,11 @@ export class Workflow {
     await this.advance(id);
     return true;
   }
+}
+
+/** A blocked reason Kiln set because a pull request was closed without merging. */
+function isClosedReason(reason: string | undefined): boolean {
+  return Boolean(reason?.includes("was closed without merging"));
 }
 
 /** Gates a spec retry applies to: a spec review, or the question a failed spec run left. */

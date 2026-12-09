@@ -108,7 +108,7 @@ The factory never merges. A run token can push only `kiln/*` branches and cannot
 
 New review comments on a handed-off pull request (any review that is not an approval) send the item back to build with the comments as findings.
 
-A pull request closed without merging leaves nothing to merge, so the item moves to `blocked` with the reason once no stage is running. Reopening the pull request puts the item back to waiting for its merge, with the merge gate the close expired. Otherwise cancel the item: work it does after a message would park again, since its pull request stays closed. A change set merged in part stays **To merge** until its last pull request merges.
+A pull request closed without merging leaves nothing to merge, so the item moves to `blocked` with the reason once no stage is running. Reopening the pull request puts the item back to waiting for its merge, with the merge gate the close expired. With [GitHub polling](../integrations/github.md) instead of webhooks, the next poll that sees the pull request open again does the same. An item already blocked for another reason keeps that reason. Otherwise cancel the item: work it does after a message would park again, since its pull request stays closed. A change set merged in part stays **To merge** until its last pull request merges.
 
 ## Related pages
 

@@ -17,7 +17,7 @@ This needs `KILN_PUBLIC_URL` (GitHub calls it) and `KILN_SECRET_KEY` (the key is
 
 ### By hand
 
-1. Create a GitHub App (Settings → Developer settings → GitHub Apps) with these repository permissions: Contents, Issues, Pull requests and Checks read and write, Metadata read.
+1. Create a GitHub App (Settings → Developer settings → GitHub Apps) with these repository permissions: Contents, Issues, Pull requests and Checks read and write, Commit statuses and Metadata read. Without Commit statuses, Kiln still works but does not see CI that reports through statuses (such as Jenkins).
 2. Set its webhook URL to `POST /webhooks/github` with a secret, and subscribe to Issues, Issue comment, Pull request, Pull request review, Pull request review comment, Check suite, Check run, Status, Workflow run and Push.
 3. Give Kiln the app's credentials and install the app on your organization:
 

@@ -22,3 +22,4 @@
 - [0020](./0020-change-sets-and-stack-previews.md) Change sets across repositories, proved on a stack preview
 - [0021](./0021-linear-session-runner.md) Linear session runner: one agent session per issue (proposed)
 - [0023](./0023-github-polling.md) Learn about GitHub activity by polling when inbound webhooks can't be delivered (proposed)
+- [0025](./0025-restart-resume-limit.md) Tasks pick up again after a restart, up to a limit (proposed; amends 0011)

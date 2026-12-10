@@ -36,7 +36,7 @@ export class ReviewService {
     const review = await this.call(() => forge.submitReview(repo, number, input));
     if (input.event === "REQUEST_CHANGES" || (input.event === "COMMENT" && input.comments?.length)) {
       const text = [input.body?.trim(), ...(input.comments ?? []).map((c) => `- ${c.path}:${c.line}: ${c.body}`)].filter(Boolean).join("\n");
-      if (isActive(wi.state)) await this.k.workflow.onReviewSubmitted(wi.pr!.repo, number, text, login, input.body ?? "");
+      if (isActive(wi.state)) await this.k.workflow.onReviewSubmitted(wi.pr!.repo, number, text, login, { via: "kiln", body: input.body ?? "", login, reviewId: String(review.id) });
     }
     return review;
   }

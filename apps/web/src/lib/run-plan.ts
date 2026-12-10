@@ -2,10 +2,23 @@
  * A task's plan as a checklist: one line per stage of the work item's plan, with what happened in
  * it, and the one thing the task waits for now. Pure functions only: the pages and the tests share them.
  */
+import { z } from "zod";
 import type { RunLike } from "./run-tree";
 
 export type PlanStageLike = { id: string; kind: string; agent?: string };
 export type PlanLike = { mode?: string; cursor: number; stages: PlanStageLike[] };
+
+const PlanSchema = z.object({
+  mode: z.string().optional(),
+  cursor: z.number(),
+  stages: z.array(z.object({ id: z.string(), kind: z.string(), agent: z.string().optional() }).loose()),
+}).loose();
+
+/** The engine's plan on a work item from the API (the SDK type does not name it); undefined when absent or malformed. */
+export function parsePlan(wi: unknown): PlanLike | undefined {
+  const r = PlanSchema.safeParse((wi as { plan?: unknown } | null)?.plan);
+  return r.success ? r.data : undefined;
+}
 /** The agent foreman's own checklist. */
 export type TaskLike = { title: string; status: "todo" | "active" | "done" | "blocked" };
 

@@ -93,6 +93,16 @@ describe("session work items (ADR-021)", () => {
     expect(kiln.gates.list({ workItemId: wi.id, state: "open" })).toEqual([]);
   });
 
+  it("gives the session's agent Atlas's workflow skills next to the factory's own", async () => {
+    const { kiln, harness, start } = sessionKiln(edit);
+    const wi = await start();
+    await waitFor(kiln, wi.id, ["handed_off"]);
+    const names = (harness.started[0]!.skills ?? []).map((s) => s.name);
+    expect(names).toEqual(expect.arrayContaining(["implementation", "debug", "investigate", "verify-and-ship"]));
+    expect(new Set(names).size).toBe(names.length);
+    expect(harness.started[0]!.skills!.find((s) => s.name === "verify-and-ship")!.body).toContain("Kiln pushes the branch");
+  });
+
   it("starts the next turn from a reply, in the same sandbox, resuming Claude's session", async () => {
     const { kiln, harness, start, say } = sessionKiln(edit);
     const wi = await start();

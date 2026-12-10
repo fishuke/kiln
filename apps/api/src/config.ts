@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { z } from "zod";
 import { GitHubOAuthClient, issueToken, type GitHubOAuth } from "@kiln/auth";
 import { AnthropicProvider, FakeProvider, JevProvider, LlmProvider, type DecisionProvider } from "@kiln/decide";
 import { loadTree } from "@kiln/definitions";
@@ -177,7 +178,7 @@ export function kilnFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfig 
     maxConcurrentRuns: positiveInt(env.KILN_MAX_CONCURRENT_RUNS),
     runStallMinutes: positiveInt(env.KILN_RUN_STALL_MINUTES),
     maxRunMinutes: positiveInt(env.KILN_MAX_RUN_MINUTES),
-    restartResumes: env.KILN_RESTART_RESUMES && Number.isInteger(Number(env.KILN_RESTART_RESUMES)) && Number(env.KILN_RESTART_RESUMES) >= 0 ? Number(env.KILN_RESTART_RESUMES) : undefined,
+    restartResumes: restartResumes(env.KILN_RESTART_RESUMES),
     ownerEmail: env.KILN_OWNER_EMAIL || undefined,
     serverAdmins: (env.KILN_ADMIN_EMAILS ?? "").split(",").map((e) => e.trim()).filter(Boolean),
     forgeToken: env.GITHUB_TOKEN,
@@ -355,6 +356,14 @@ function appForge(apps: () => HttpGitHubAppAuth[], hosts: { baseUrl: string; web
     readToken: async (owner, repos) => (await forOwner(owner)).readToken(owner, repos),
     repositories: async () => (await Promise.all(apps().map((a) => a.repositories()))).flat(),
   });
+}
+
+/** KILN_RESTART_RESUMES: a whole number, 0 or more; unset or empty keeps the default. Anything else stops startup. */
+export function restartResumes(value: string | undefined): number | undefined {
+  if (value === undefined || value === "") return undefined;
+  const parsed = z.string().regex(/^\d+$/).transform(Number).safeParse(value);
+  if (!parsed.success) throw new Error(`KILN_RESTART_RESUMES must be a whole number, 0 or more (got "${value}")`);
+  return parsed.data;
 }
 
 /** A whole number above zero from an environment variable, else undefined (the engine's default). */

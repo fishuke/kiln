@@ -2,6 +2,7 @@
  * What the review page shows for a task: a short answer to "what happened and can I approve it",
  * built from the work item and its runs. Pure, so it is tested without a server.
  */
+import { parsePrs } from "./run-tree";
 export type ProofMedia = { kind: "image" | "video"; name: string; url: string };
 export type Proof = {
   /** A before/after pair when the agent named its images that way. */
@@ -19,7 +20,8 @@ export type ReviewModel = {
   id: string;
   title: string;
   state: string;
-  pr?: { repo: string; number: number; url: string; additions?: number; deletions?: number; changedFiles?: number };
+  pr?: { repo: string; number: number; url: string; additions?: number; deletions?: number; changedFiles?: number; mergedAt?: string; closedAt?: string };
+  prs?: { repo: string; number: number; url: string; mergedAt?: string; closedAt?: string }[];
   wrong?: string;
   proof: Proof;
   checks: CheckLine[];
@@ -53,6 +55,8 @@ export type ReviewWorkItemLike = {
   createdAt: string;
   updatedAt?: string;
   pr?: ReviewModel["pr"];
+  /** Every pull request of a change set, when it has several. */
+  prs?: { repo: string; number: number; url: string; mergedAt?: string; closedAt?: string }[];
   triage?: { summary?: string };
   review?: { verdict: string; findings: string[] };
   runs: ReviewRunLike[];
@@ -127,11 +131,14 @@ export function buildReviewModel(wi: ReviewWorkItemLike): ReviewModel {
   const checks = checkLines(verify?.result);
   if (wi.review) checks.push({ ok: wi.review.verdict === "accepted", text: wi.review.verdict === "accepted" ? "Review agent accepted" : `Review agent: ${wi.review.verdict}` });
   const last = runs.at(-1);
+  const checked = parsePrs(wi);
   return {
     id: wi.id,
     title: wi.title,
     state: wi.state,
-    pr: wi.pr,
+    // Checked: the API's work item is not validated on the way in; a pull request that fails the check is left out.
+    ...(checked.pr && wi.pr ? { pr: wi.pr } : {}),
+    ...(checked.prs ? { prs: checked.prs } : {}),
     wrong: wi.triage?.summary,
     proof,
     checks,

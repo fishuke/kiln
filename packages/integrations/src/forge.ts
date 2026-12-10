@@ -22,6 +22,14 @@ export type PullRequest = {
   mergedBy?: string;
   mergedAt?: string;
   headSha?: string;
+  /** The commit a merge made on the base branch. */
+  mergeSha?: string;
+  /** The base branch's commit the forge compared against. */
+  baseSha?: string;
+  /** Whether the forge can merge it as is; `null` while the forge is still working it out. */
+  mergeable?: boolean | null;
+  /** The forge's reason, on GitHub `clean`, `dirty` (conflicts), `behind` (base must be up to date), `blocked`, `unstable` or `unknown`. */
+  mergeableState?: string;
 };
 
 export type ForgeIssue = { repo: string; number: number; url: string; title: string; body: string; labels: string[]; state: "open" | "closed" };
@@ -373,6 +381,13 @@ done
     this.persist();
   }
 
+  /** What the forge says about merging a pull request: conflicts (`false`, `dirty`) or a base that must be up to date (`behind`). */
+  setMergeable(repo: RepoRef, number: number, mergeable: boolean | null, mergeableState?: string) {
+    const pr = this.pulls.find((p) => p.repo === repoKey(repo) && p.number === number);
+    if (!pr) throw new Error(`no pull request ${number}`);
+    Object.assign(pr, { mergeable, mergeableState, baseSha: this.branchSha(repo, pr.base) });
+  }
+
   setChecks(repo: RepoRef, ref: string, status: CheckStatus) {
     this.checkStatus.set(`${repoKey(repo)}@${ref}`, status);
   }
@@ -506,6 +521,7 @@ done
     git(work, ["push", "-q", "origin", pr.base], { KILN_PUSH_AS: "merge" });
     rmSync(work, { recursive: true, force: true });
     pr.state = "merged";
+    pr.mergeSha = this.branchSha(repo, pr.base);
     pr.mergedBy = by;
     pr.mergedAt = new Date().toISOString();
     for (const l of this.listeners) l({ type: "merged", pr });
@@ -637,6 +653,10 @@ export class GitHubForge implements Forge {
       mergedBy: p.merged_by?.login,
       mergedAt: p.merged_at ?? undefined,
       headSha: p.head.sha,
+      ...(p.base?.sha ? { baseSha: p.base.sha } : {}),
+      ...(p.merged_at && p.merge_commit_sha ? { mergeSha: p.merge_commit_sha } : {}),
+      ...(p.mergeable !== undefined ? { mergeable: p.mergeable } : {}),
+      ...(p.mergeable_state ? { mergeableState: p.mergeable_state } : {}),
     };
   }
 
@@ -702,11 +722,19 @@ export class GitHubForge implements Forge {
   }
 
   async checks(repo: RepoRef, ref: string): Promise<CheckStatus> {
-    const r = await this.api<{ check_runs: { name: string; status: string; conclusion: string | null }[] }>(
-      "GET",
-      `/repos/${repoKey(repo)}/commits/${encodeURIComponent(ref)}/check-runs`,
-    );
-    const runs = (r?.check_runs ?? []).map((c) => ({ name: c.name, conclusion: c.conclusion ?? c.status }));
+    const path = `/repos/${repoKey(repo)}/commits/${encodeURIComponent(ref)}`;
+    const r = await this.api<{ check_runs: { name: string; status: string; conclusion: string | null }[] }>("GET", `${path}/check-runs?per_page=100`);
+    // Commit statuses too: CI servers such as Jenkins report through them, not check runs.
+    // An app created by hand without "Commit statuses: read" gets 403 here: that means no statuses, not an error.
+    const s = await this.api<{ statuses?: { context: string; state: string }[] } | undefined>("GET", `${path}/status?per_page=100`).catch((err: unknown) => {
+      if (err instanceof ForgeHttpError && err.status === 403) return undefined;
+      throw err;
+    });
+    const statusConclusion = (state: string) => (state === "error" ? "failure" : state);
+    const runs = [
+      ...(r?.check_runs ?? []).map((c) => ({ name: c.name, conclusion: c.conclusion ?? c.status })),
+      ...(s?.statuses ?? []).map((x) => ({ name: x.context, conclusion: statusConclusion(x.state) })),
+    ];
     const status = runs.some((c) => ["failure", "cancelled", "timed_out"].includes(c.conclusion))
       ? "failure"
       : runs.every((c) => ["success", "neutral", "skipped"].includes(c.conclusion))

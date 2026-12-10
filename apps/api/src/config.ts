@@ -178,6 +178,7 @@ export function kilnFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfig 
     maxConcurrentRuns: positiveInt(env.KILN_MAX_CONCURRENT_RUNS),
     runStallMinutes: positiveInt(env.KILN_RUN_STALL_MINUTES),
     maxRunMinutes: positiveInt(env.KILN_MAX_RUN_MINUTES),
+    questionWaitMinutes: questionWaitMinutes(env.KILN_QUESTION_WAIT_MINUTES),
     restartResumes: restartResumes(env.KILN_RESTART_RESUMES),
     ownerEmail: env.KILN_OWNER_EMAIL || undefined,
     serverAdmins: (env.KILN_ADMIN_EMAILS ?? "").split(",").map((e) => e.trim()).filter(Boolean),
@@ -356,6 +357,14 @@ function appForge(apps: () => HttpGitHubAppAuth[], hosts: { baseUrl: string; web
     readToken: async (owner, repos) => (await forOwner(owner)).readToken(owner, repos),
     repositories: async () => (await Promise.all(apps().map((a) => a.repositories()))).flat(),
   });
+}
+
+/** KILN_QUESTION_WAIT_MINUTES: a whole number of minutes above zero; unset or empty keeps the engine's default (60). */
+export function questionWaitMinutes(value: string | undefined): number | undefined {
+  if (value === undefined || value === "") return undefined;
+  const parsed = z.string().regex(/^[1-9]\d*$/).transform(Number).safeParse(value);
+  if (!parsed.success) throw new Error(`KILN_QUESTION_WAIT_MINUTES must be a whole number of minutes, 1 or more (got "${value}")`);
+  return parsed.data;
 }
 
 /** KILN_RESTART_RESUMES: a whole number, 0 or more; unset or empty keeps the default. Anything else stops startup. */

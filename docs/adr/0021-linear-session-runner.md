@@ -54,3 +54,11 @@ Everything else Kiln enforces stays the same:
 ## Amendment (2026-12-09): follow-through
 
 Kiln itself now starts session turns, not only a person's reply (issues 49, 50 and 52). On the engine tick it reads each live session's pull requests and feeds the same session a notice when CI fails on the head commit, when the pull request conflicts with its base, or when it is behind a base that must be up to date. At most 3 notices per pull request and kind, then a person is told. After a merge it watches the merge commit's checks for 45 minutes and starts a new session to fix the base branch when they fail. Kiln never merges, approves, rebases or force-pushes here; the agent commits and Kiln pushes as after any turn.
+
+## Amendment (2026-12-10): waiting for answers (#63)
+
+"The agent keeps its turn while it waits" above is bounded. While a turn waits for a person's answer, the wait counts toward neither the stall limit nor the max run duration. The turn waits up to `KILN_QUESTION_WAIT_MINUTES` (default 60), so an unanswered question does not hold a run slot (the session's sandbox is kept between turns as before); then the agent ends its turn with the question. An answer or decline that arrives when no turn waits for it (the turn was stopped, its wait ran out, or Kiln restarted) is the session's next message and starts its next turn. It is not held to `followUpPermission`, since deciding the question gate already checked who may answer.
+
+## Amendment (2026-12-10): a video for visible changes (#65)
+
+Kiln starts one turn itself for visual proof. When a turn succeeded, changed files people see (HTML, styles, components; tests and stories excluded) and saved no video, and the turn did not end on an open question, Kiln sends the session one message asking for a video of the change working. Once per task. The video is linked from the pull request under Evidence. This costs one extra, short turn for such tasks.

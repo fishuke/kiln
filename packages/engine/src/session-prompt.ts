@@ -17,7 +17,15 @@ Use your task tools (TodoWrite, or TaskCreate and TaskUpdate) throughout:
 
 <github_cli_media>
 GitHub CLI 2.99.0 and later can attach images and videos to issues, pull requests and comments with \`--attach <path>\`, for example \`gh pr comment --attach ./screenshot.png\`. Check \`gh --version\` first.
-</github_cli_media>`;
+</github_cli_media>
+
+<visual_proof>
+A change a person can see in a page or app (layout, text, a button, a form, a page's behavior) is not done until you have recorded a short video of it working. A unit test does not replace it. Before you end the turn:
+1. Open the page (a file:// URL works for a static page) or start the app and wait until it answers.
+2. With Playwright, record the path a user takes and end on the result: \`const context = await browser.newContext({ recordVideo: { dir: ".kiln/artifacts" } })\`, do the clicks, then \`await context.close()\` so the video is written.
+3. Check that a .webm file is in \`.kiln/artifacts/\`. Never commit it: Kiln links it from the pull request.
+If no browser can run in your sandbox, say so in your last message instead of skipping it silently.
+</visual_proof>`;
 
 const INTERACTION = `<interaction_protocol>
 - For branching decisions (A vs B, "which approach?"), call \`AskUserQuestion\`. Do not write questions into a summary, where they get buried.

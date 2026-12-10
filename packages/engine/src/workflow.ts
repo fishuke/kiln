@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { BUILTIN_DECISIONS, runDecision, top } from "@kiln/decide";
 import type { ResolvedFactory } from "@kiln/definitions";
 import { collectPlaywrightEvidence, criteriaCovered, previewCard } from "@kiln/evidence";
@@ -20,7 +21,7 @@ export type StageKind = "triage" | "spec" | "build" | "verify" | "review" | "pre
 export type PlanStage = PipelineStage & { kind: StageKind };
 type Plan = { mode: "pipeline" | "foreman" | "direct" | "blueprint" | "agent" | "session"; stages: PlanStage[]; cursor: number };
 /** A session work item (ADR-021): turns run so far, Claude's session id, and messages waiting for the next turn. */
-type SessionState = { turns: number; harnessSessionId?: string; pending: { by: string; text: string }[]; prAttempts?: number; prRetryAt?: string };
+type SessionState = { turns: number; harnessSessionId?: string; pending: { by: string; text: string }[]; videoAsked?: boolean; prAttempts?: number; prRetryAt?: string };
 type Item = WorkItem & { plan?: Plan; session?: SessionState; pendingDiff?: { additions: number; deletions: number; files: number } };
 
 const TYPE_TO_KIND: Record<string, StageKind> = {
@@ -30,6 +31,18 @@ const TYPE_TO_KIND: Record<string, StageKind> = {
   VERIFY: "verify",
   REVIEW: "review",
 };
+
+/** What a run reports as the paths it changed (Run.result.changedFiles). */
+const ChangedFiles = z.array(z.string()).max(200);
+
+/**
+ * Files whose change a person sees in a browser or app: pages, styles and UI components (.html, .css, .scss, .sass,
+ * .less, .jsx, .tsx, .vue, .svelte, .astro). Tests, stories and files under test folders are excluded.
+ */
+export function isVisibleFile(path: string): boolean {
+  if (/(^|\/)(__tests__|e2e|tests?)\//.test(path) || /\.(test|spec|stories)\.[a-z]+$/i.test(path)) return false;
+  return /\.(html?|css|scss|sass|less|jsx|tsx|vue|svelte|astro)$/i.test(path);
+}
 
 type StepResult = "continue" | "wait" | "done";
 
@@ -1712,10 +1725,31 @@ export class Workflow {
     await this.k.notify(wi, answer);
     const now = this.get(wi.id)!;
     if (now.state !== "building") return "done";
+    this.askForVideo(now as Item, run);
     this.move(now, "handed_off", stopped ? "turn stopped" : "turn finished");
     // Its pull request was closed during the turn: the session needs a person, not a merge.
     if (this.closedPrs(now).length) this.parkClosed(now.id);
     return (this.get(wi.id) as Item).session?.pending.length ? "continue" : "done";
+  }
+
+  /**
+   * A turn that changed what people see (pages, styles, components) and saved no video gets one follow-up from Kiln in
+   * the same session: record the video. Once per task; the next turn's video is linked from the pull request.
+   */
+  private askForVideo(wi: Item, run: Run) {
+    if (run.status !== "succeeded" || !wi.session || wi.session.videoAsked) return;
+    // A turn that ended on its question needs the person's answer first.
+    if (this.k.gates.list({ workItemId: wi.id, state: "open" }).some((g) => g.kind === "question")) return;
+    const visible = (ChangedFiles.safeParse(run.result?.changedFiles).data ?? []).filter(isVisibleFile);
+    if (!visible.length || this.k.runs.get(run.id)?.artifacts.some((a) => a.kind === "video")) return;
+    const text = [
+      `Your change touches what people see (${visible.slice(0, 5).join(", ")}) but no video of it working was saved.`,
+      "Record a short video of it now, as described in <visual_proof>: open the page or start the app, do what a user does, and end on the result. Save it in .kiln/artifacts/ and do not commit it.",
+      "Change code only if the video shows it does not work. End your turn with one line saying what the video shows.",
+    ].join(" ");
+    wi.session = { ...wi.session, videoAsked: true, pending: [...wi.session.pending, { by: "kiln", text }] };
+    this.save(wi);
+    this.k.audit("kiln", "session.video_requested", wi.id, { runId: run.id, files: visible.slice(0, 20) });
   }
 
   /**
@@ -1802,19 +1836,27 @@ export class Workflow {
 
   /** A person's message in a session: fed into the running turn, or the next turn's request. */
   /** `review`: a review made in Kiln's review page, acted on even from someone the factory does not take follow-ups from. */
-  async sessionMessage(id: string, by: string, text: string, via = "web", attachments: Attachment[] = [], opts: { review?: boolean; recorded?: boolean } = {}) {
+  async sessionMessage(
+    id: string,
+    by: string,
+    text: string,
+    via = "web",
+    attachments: Attachment[] = [],
+    opts: { review?: boolean; recorded?: boolean; notTo?: string; answer?: boolean } = {},
+  ) {
     const wi = this.get(id) as Item | undefined;
     if (!wi || !this.isSession(wi) || !isActive(wi.state)) return;
     // `recorded`: the message is already in the conversation (a forge review declined before it was made in Kiln).
     if (!opts.recorded) this.addMessage(id, by, text, attachments);
     // The agent reads the files from the conversation; the turn names them.
     if (attachments.length) text = `${text}\n(attached ${attachments.map((a) => a.name).join(", ")})`;
-    if (!opts.review && !this.k.runs.mayFollowUpTask(wi, by)) {
+    // `answer`: deciding the question gate already checked who may answer.
+    if (!opts.review && !opts.answer && !this.k.runs.mayFollowUpTask(wi, by)) {
       this.k.audit(by, "work_item.followup_declined", id, { via });
       return;
     }
     this.unparkSession(id, by);
-    await this.feedSession(id, by, text);
+    await this.feedSession(id, by, text, opts.notTo);
   }
 
   /**
@@ -1831,8 +1873,9 @@ export class Workflow {
     return true;
   }
 
-  private async feedSession(id: string, by: string, text: string) {
-    const live = this.k.runs.list({ workItemId: id }).find((r) => this.k.runs.isActive(r.id) && r.status === "running");
+  /** `notTo`: a run that is ending (it stopped waiting for an answer) would drop the message. */
+  private async feedSession(id: string, by: string, text: string, notTo?: string) {
+    const live = this.k.runs.list({ workItemId: id }).find((r) => r.id !== notTo && this.k.runs.isActive(r.id) && r.status === "running");
     if (live) {
       try {
         await this.k.runs.steer(live.id, text, by);
@@ -1921,8 +1964,21 @@ export class Workflow {
   async onGateDecided(gate: Gate) {
     const wi = this.get(gate.workItemId);
     if (!wi || !isActive(wi.state)) return;
-    // A session's question is answered to the run that asked it, which is waiting for it.
-    if (this.isSession(wi) && gate.kind === "question") return;
+    // A session's question is answered to the run that asked it while that run waits for it. Once it no longer
+    // waits (stopped, ended, its wait ran out, or Kiln restarted), the answer or decline goes to the session as a
+    // message and starts its next turn. GateService.decide resolves the run's waiter before it calls this, and
+    // `awaitsAnswer` is read before any await here: keep it that way, or an answer reaches the run and a new turn both.
+    if (this.isSession(wi) && gate.kind === "question") {
+      if (gate.runId && (gate.state === "answered" || gate.state === "rejected") && !this.k.runs.awaitsAnswer(gate.id)) {
+        const text =
+          gate.state === "answered"
+            ? `Answer to your question "${gate.title}": ${gate.answer ?? ""}`
+            : `Declined your question "${gate.title}"${gate.answer ? `: ${gate.answer}` : ". Decide yourself and say what you assumed."}`;
+        // `answer`: GateService.decide already checked that this person may answer, so followUpPermission does not apply.
+        await this.sessionMessage(wi.id, gate.decidedBy ?? "a person", text, gate.decidedVia ?? "web", [], { notTo: gate.runId, answer: true });
+      }
+      return;
+    }
     // The person picked the change set's repositories (ADR-020).
     if (gate.name === "repositories" && gate.answer) {
       const keys = this.resolved(wi).factory.repositories.map((x) => `${x.owner}/${x.name}`);

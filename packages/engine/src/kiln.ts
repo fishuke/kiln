@@ -175,6 +175,8 @@ export type KilnOptions = {
   maxConcurrentRuns?: number;
   /** A local run whose agent sends nothing for this long is stopped (KILN_RUN_STALL_MINUTES, default 30). */
   runStallMinutes?: number;
+  /** How long a session's run waits for the answer to its agent's question before the agent ends the turn (KILN_QUESTION_WAIT_MINUTES, default 60). */
+  questionWaitMinutes?: number;
   /** A local run is stopped after this long (KILN_MAX_RUN_MINUTES, default 240). */
   maxRunMinutes?: number;
   /** How often run time limits are checked against the clock (default 15 s). */

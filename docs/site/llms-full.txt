@@ -3424,6 +3424,20 @@ On the task page, the running agent's activity (messages, commands, tool calls a
 
 Each steering message is kept on the run record, counted as a human touch on the work item, and written to the audit log. A resumed run gets the steering messages so far. Steering a run that has finished fails.
 
+## Test the pipeline on your machine
+
+`pnpm test:live`, run from a Kiln checkout, runs a Simple factory end to end with a real Claude Code agent: a small bug fix with a test, a small refactor and a change to a page that comes with a video. Each ends in a pull request. It also checks that an agent's question waits for the answer and continues after it. The agent works in temporary folders on your machine against local git repositories, not in Docker, and nothing is pushed anywhere. A full run takes a few minutes and a few dollars of model usage.
+
+It needs `git`, the Claude Code CLI and Playwright with Chromium (`npm i -g playwright && npx playwright install chromium`), and checks all three before it starts.
+
+| To use | Set |
+| --- | --- |
+| Your Claude login | Nothing. Run `claude` once to sign in. |
+| Amazon Bedrock | `CLAUDE_CODE_USE_BEDROCK=1`, `AWS_REGION`, AWS credentials and `KILN_LIVE_MODEL` with a Bedrock model ID such as `eu.anthropic.claude-sonnet-4-6`. |
+| Another model | `KILN_LIVE_MODEL`. The default is `claude-sonnet-5-5`. |
+
+Extra arguments go to Vitest, so `pnpm test:live -t "small bug"` runs one case.
+
 ## Related pages
 
 - [Factory agents](../configuration/agents.md)
@@ -3786,8 +3800,9 @@ These variables on the API limit runs in sandboxes on this server. Runs on [self
 | Variable | Default | What it does |
 | --- | --- | --- |
 | `KILN_MAX_CONCURRENT_RUNS` | No limit | How many runs go at once. More runs wait as `queued` and start in order when a run ends. A queued run can be cancelled. |
-| `KILN_RUN_STALL_MINUTES` | `30` | Kiln stops a run when its agent sends no messages, tool calls or other events for this many minutes. |
-| `KILN_MAX_RUN_MINUTES` | `240` | Kiln stops a run after this many minutes. |
+| `KILN_RUN_STALL_MINUTES` | `30` | Kiln stops a run when its agent sends no messages, tool calls or other events for this many minutes. Time the agent spends waiting for a person to answer its question does not count. |
+| `KILN_MAX_RUN_MINUTES` | `240` | Kiln stops a run after this many minutes, not counting time spent waiting for a person's answer. |
+| `KILN_QUESTION_WAIT_MINUTES` | `60` | How long a session's run waits for the answer to its agent's question. A waiting run keeps its sandbox and its `KILN_MAX_CONCURRENT_RUNS` slot. After this the agent ends its turn, and the answer, whenever it comes, starts the next turn. |
 | `KILN_RESTART_RESUMES` | `2` | After a restart, a task that was working picks up again at the stage that was cut off. When restarts cut off the same stage more times in a row than this, the task stops as blocked instead. `0` always stops. Retry starts the count afresh. Any value that is not a whole number from 0 stops the API at startup. |
 
 A run stopped for time ends as `error` with `infrastructure_timeout`, and is not tried again automatically. When the agent does not end within 60 seconds of the stop, Kiln removes its sandbox. The `/metrics` endpoint includes `kiln_runs_queued`.
@@ -4820,7 +4835,8 @@ triggers:
 
 - One agent works the request at once. There is no triage, spec or review run first. When `agent` names a foreman, the factory's implementer does the work.
 - The first turn's prompt is the issue as the agent sees it: its fields, assignee and labels, every comment thread, and the repository. Images and files uploaded to the issue or its comments are downloaded into `.kiln/attachments/`. The agent also gets instructions to keep a task list and to end each turn with the answer, the pull request link or a question.
-- The agent asks with Claude's `AskUserQuestion`. Kiln's own `ask_user` tool is not offered in a session.
+- The agent asks with Claude's `AskUserQuestion`. Kiln's own `ask_user` tool is not offered in a session. The run waits for the answer, up to `KILN_QUESTION_WAIT_MINUTES` (60), and the wait does not count toward its stall or time limits. After that the agent ends its turn with the question. An answer or decline that comes after the turn ended (it was stopped, the wait ran out, or Kiln restarted) starts the session's next turn. Anyone who may answer the question may do so, whatever the factory's `followUpPermission`.
+- A change people can see (pages, styles, components) comes with a short video of it working. The agent is told to record one with Playwright and save it in `.kiln/artifacts/`. When a turn changed such files (`.html`, `.css`, `.scss`, `.sass`, `.less`, `.jsx`, `.tsx`, `.vue`, `.svelte`, `.astro`, not tests or stories) without saving a video, Kiln asks once per task, in the same session, and the next turn's video is linked from the pull request under **Evidence**. That is one extra, short turn, billed like any other. Kiln does not ask when the turn ended on an open question.
 - The first turn picks the repositories, in this order:
   1. a tag in the description: `[repo=web]`, `[repo=web#release]` (with a base branch), or `repos=api,web`,
   2. the issue's labels, matched against each repository's `routing.labels`,

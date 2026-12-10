@@ -81,7 +81,7 @@ describe("run timeouts (F1)", () => {
         await untilStopped(ctx);
         return { summary: JSON.stringify(answer) };
       },
-      { runStallMinutes: 30, maxRunMinutes: 120 },
+      { runStallMinutes: 30, maxRunMinutes: 120, questionWaitMinutes: 240 },
     );
     advance = advanceMinutes;
     const wi = await kiln.workflow.create({ factory: "webapp", title: "Refactor", body: "", source: { provider: "api" }, requester: "alice" });
@@ -94,6 +94,23 @@ describe("run timeouts (F1)", () => {
     await kiln.gates.decide(gate.id, { decision: "answer", answer: "You pick", by: "alice", via: "web" });
     const run = await running;
     expect(run.error).toMatchObject({ code: "infrastructure_timeout", message: expect.stringMatching(/no activity for 30 minutes/) });
+  });
+
+  it("ends the wait for an answer at the question cap, measured on the clock", async () => {
+    const { kiln, execute, advanceMinutes } = setup(
+      async (ctx) => ({ summary: JSON.stringify(await ctx.opts.onQuestion!({ questions: [{ question: "Which part?", options: [{ label: "You pick" }] }] }, new AbortController().signal)) }),
+      { runStallMinutes: 30, questionWaitMinutes: 10 },
+    );
+    const wi = await kiln.workflow.create({ factory: "webapp", title: "Refactor", body: "", source: { provider: "api" }, requester: "alice" });
+    const running = execute({ workItem: wi, ask: true });
+    await until(() => kiln.gates.list({ workItemId: wi.id, state: "open" }).length === 1);
+    advanceMinutes(9);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(kiln.runs.list({}).some((r) => kiln.runs.isActive(r.id))).toBe(true);
+    advanceMinutes(2);
+    const run = await running;
+    expect(run.status).toBe("succeeded");
+    expect(run.summary).toContain("Do not guess: end your turn now");
   });
 
   it("ends a run whose agent ignores the stop", async () => {

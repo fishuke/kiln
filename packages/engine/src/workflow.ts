@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { BUILTIN_DECISIONS, runDecision, top } from "@kiln/decide";
 import type { ResolvedFactory } from "@kiln/definitions";
 import { collectPlaywrightEvidence, criteriaCovered, previewCard } from "@kiln/evidence";
@@ -31,7 +32,13 @@ const TYPE_TO_KIND: Record<string, StageKind> = {
   REVIEW: "review",
 };
 
-/** Files whose change a person sees in a browser or app; tests and stories excluded. */
+/** What a run reports as the paths it changed (Run.result.changedFiles). */
+const ChangedFiles = z.array(z.string()).max(200);
+
+/**
+ * Files whose change a person sees in a browser or app: pages, styles and UI components (.html, .css, .scss, .sass,
+ * .less, .jsx, .tsx, .vue, .svelte, .astro). Tests, stories and files under test folders are excluded.
+ */
 export function isVisibleFile(path: string): boolean {
   if (/(^|\/)(__tests__|e2e|tests?)\//.test(path) || /\.(test|spec|stories)\.[a-z]+$/i.test(path)) return false;
   return /\.(html?|css|scss|sass|less|jsx|tsx|vue|svelte|astro)$/i.test(path);
@@ -1630,7 +1637,9 @@ export class Workflow {
    */
   private askForVideo(wi: Item, run: Run) {
     if (run.status !== "succeeded" || !wi.session || wi.session.videoAsked) return;
-    const visible = ((run.result?.changedFiles as string[] | undefined) ?? []).filter(isVisibleFile);
+    // A turn that ended on its question needs the person's answer first.
+    if (this.k.gates.list({ workItemId: wi.id, state: "open" }).some((g) => g.kind === "question")) return;
+    const visible = (ChangedFiles.safeParse(run.result?.changedFiles).data ?? []).filter(isVisibleFile);
     if (!visible.length || this.k.runs.get(run.id)?.artifacts.some((a) => a.kind === "video")) return;
     const text = [
       `Your change touches what people see (${visible.slice(0, 5).join(", ")}) but no video of it working was saved.`,

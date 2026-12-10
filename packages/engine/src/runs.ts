@@ -105,7 +105,6 @@ export type ExecuteInput = {
   ask?: boolean;
 };
 
-/** How long a run waits for a person to answer its agent's question. */
 /** How long a run waits for a person's answer before its agent ends the turn (KILN_QUESTION_WAIT_MINUTES). */
 const QUESTION_WAIT_MINUTES = 60;
 /** A session's sandbox is destroyed after this long without a turn (KilnOptions.sessionIdleMs). */
@@ -263,8 +262,8 @@ export class RunService {
 
   /** Sandboxes kept between a session's turns, by session key (ADR-021). */
   private readonly kept = new Map<string, { sandbox: Sandbox; cwd: string | undefined; timer: ReturnType<typeof setTimeout> }>();
-  /** Question gates an agent in this process is waiting on (askPerson). */
-  private readonly asking = new Set<string>();
+  /** Question gates an agent in this process is waiting on (askPerson), with the run that asked. */
+  private readonly asking = new Map<string, string>();
   /** Runs that are a session's turn: their sandbox is kept, not destroyed. */
   private readonly sessionTurns = new Map<string, { key: string; cwd: string | undefined }>();
   constructor(private readonly k: Kiln) {}
@@ -788,6 +787,8 @@ export class RunService {
   /** The run is over for good: it leaves the live set, and its end is recorded, published and reported. */
   private async finish(run: Run) {
     this.live.delete(run.id);
+    // A run that ended waits for no answer, even when its agent never gave up the question.
+    for (const [gate, runId] of this.asking) if (runId === run.id) this.asking.delete(gate);
     this.ending.delete(run.id);
     this.k.stopping.delete(run.id);
     run.finishedAt ??= this.k.clock.now().toISOString();
@@ -1456,7 +1457,7 @@ export class RunService {
       const rewritten = pushable !== head;
       head = pushable;
       if (start && start !== head) {
-        for (const line of (await sh(`git diff --numstat ${start} ${head}`)).stdout.split("\n").filter(Boolean)) {
+        for (const line of (await sh(`git diff --numstat --no-renames ${start} ${head}`)).stdout.split("\n").filter(Boolean)) {
           const [a, d, path] = line.split("\t");
           if (path && changedFiles.length < 200) changedFiles.push(repos.length > 1 ? `${r.name}/${path}` : path);
           diffStat.additions += Number(a) || 0;
@@ -1561,18 +1562,26 @@ export class RunService {
     this.record(run, "question", q.question);
     // Waiting on a person is not a stall: the watchdog and the max duration leave the run alone meanwhile.
     const resumed = limiter?.wait();
-    this.asking.add(gate.id);
+    this.asking.set(gate.id, run.id);
     // The wait is capped so an unanswered question does not hold a sandbox and a run slot: the agent then ends its
     // turn, and the answer, whenever it comes, starts the session's next turn (Workflow.onGateDecided).
     const waitMs = (this.k.options.questionWaitMinutes ?? QUESTION_WAIT_MINUTES) * 60_000;
-    let aborted = false;
-    const decided = await new Promise<Gate | undefined>((resolve) => {
-      signal.addEventListener("abort", () => ((aborted = true), resolve(undefined)), { once: true });
-      void this.k.gates.wait(gate.id, waitMs).then(resolve);
-    }).finally(() => {
-      this.asking.delete(gate.id);
-      resumed?.();
-    });
+    // The cap is measured on the injected clock, checked as often as the run limits.
+    const deadline = this.k.clock.now().getTime() + waitMs;
+    let aborted = signal.aborted;
+    let timer: ReturnType<typeof setInterval> | undefined;
+    const decided = aborted
+      ? undefined
+      : await new Promise<Gate | undefined>((resolve) => {
+          signal.addEventListener("abort", () => ((aborted = true), resolve(undefined)), { once: true });
+          timer = setInterval(() => this.k.clock.now().getTime() >= deadline && resolve(undefined), this.k.options.runWatchdogMs ?? 15_000);
+          timer.unref?.();
+          // The same cap in real time, so GateService drops its waiter too.
+          void this.k.gates.wait(gate.id, waitMs).then(resolve);
+        });
+    clearInterval(timer);
+    this.asking.delete(gate.id);
+    resumed?.();
     if (!decided || decided.state === "open")
       return {
         denied: aborted
@@ -1585,7 +1594,8 @@ export class RunService {
 
   /** Whether a live run is waiting for this question gate's answer; once it is not, the answer has to reach the agent another way. */
   awaitsAnswer(gateId: string): boolean {
-    return this.asking.has(gateId);
+    const runId = this.asking.get(gateId);
+    return runId !== undefined && this.live.has(runId) && !this.ending.has(runId);
   }
 
   async steer(runId: string, text: string, by: string) {

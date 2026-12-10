@@ -1,4 +1,4 @@
-import { issueToken } from "@kiln/auth";
+import { issueToken, type Scope } from "@kiln/auth";
 import { createTestKiln, FakeClock, sampleTree, type Gate, type Run, type WorkItem } from "@kiln/engine";
 import { FakeHarness, type FakeScript } from "@kiln/harness";
 import { describe, expect, it } from "vitest";
@@ -12,8 +12,9 @@ import { createApp } from "./app";
  *   I want my answer to reach the agent and the work to carry on,
  *   however long I took to answer.
  *
- * Each scenario goes through the HTTP API like the web app does: the task is created with POST /api/v1/work-items,
- * and the question is answered from the inbox's Decide page with POST /api/v1/gates/:id/decide.
+ * Tasks are created and questions answered through the HTTP API, like the web app does: POST /api/v1/work-items and
+ * the inbox's Decide page, POST /api/v1/gates/:id/decide. Stopping the agent and changing the factory's settings use
+ * the engine directly.
  */
 
 const QUESTION = "Which part should I refactor?";
@@ -50,9 +51,9 @@ function givenASimpleFactory(script: FakeScript, opts: { questionWaitMinutes?: n
   tree["factory.yaml"] = `${tree["factory.yaml"]}flow: simple\n`;
   const t = createTestKiln({ harness: () => harness, tree, preview: false, clock, runStallMinutes: STALL_MINUTES, runWatchdogMs: 5, ...opts });
   const app = createApp(t.kiln);
-  const token = (subject: string, scopes: string[]) =>
-    issueToken(t.kiln.store, { name: subject, subject, grants: [...scopes.map((scope) => ({ scope: scope as never, factory: "*" })), { scope: "read" as never, factory: "*" }] }).token;
-  const post = async <T>(path: string, who: string, body: unknown, scopes = ["send", "decide:question"]): Promise<T> => {
+  const token = (subject: string, scopes: Scope[]) =>
+    issueToken(t.kiln.store, { name: subject, subject, grants: [...scopes.map((scope) => ({ scope, factory: "*" })), { scope: "read" as Scope, factory: "*" }] }).token;
+  const post = async <T>(path: string, who: string, body: unknown, scopes: Scope[] = ["send", "decide:question"]): Promise<T> => {
     const res = await app.request(path, { method: "POST", headers: { authorization: `Bearer ${token(who, scopes)}`, "content-type": "application/json" }, body: JSON.stringify(body) });
     if (res.status >= 300) throw new Error(`${path}: ${res.status} ${await res.text()}`);
     return (await res.json()) as T;
@@ -70,12 +71,22 @@ function givenASimpleFactory(script: FakeScript, opts: { questionWaitMinutes?: n
       return kiln.gates.list({ workItemId: wi.id, state: "open" }).find((g) => g.kind === "question")!;
     },
     async minutesPass(minutes: number) {
-      clock.advance(minutes * 60_000);
-      // Give the watchdog (every 5 ms) many chances to look at the clock.
-      await new Promise((r) => setTimeout(r, 50));
+      // In steps, each long enough for the watchdog (every 5 ms) to look at the clock many times.
+      for (let left = minutes; left > 0; left -= 15) {
+        clock.advance(Math.min(15, left) * 60_000);
+        await new Promise((r) => setTimeout(r, 100));
+      }
     },
     async theyAnswerInTheInbox(gate: Gate, who: string, answer: string) {
       return post<Gate>(`/api/v1/gates/${gate.id}/decide`, who, { decision: "answer", answer });
+    },
+    async theyDeclineInTheInbox(gate: Gate, who: string, reason: string) {
+      return post<Gate>(`/api/v1/gates/${gate.id}/decide`, who, { decision: "reject", answer: reason });
+    },
+    /** No second turn starts within a moment. */
+    async noMoreTurns(n: number) {
+      await new Promise((r) => setTimeout(r, 300));
+      expect(harness.started).toHaveLength(n);
     },
     async theTurnEnds(wi: WorkItem) {
       await until(() => kiln.workflow.get(wi.id)!.state === "handed_off" && !runs(wi).some((r) => kiln.runs.isLive(r.id)), "the turn ends");
@@ -109,9 +120,9 @@ describe("Feature: an agent's question in a Simple factory", () => {
     const [run] = s.runs(wi);
     expect(run!.status).toBe("succeeded");
     expect(run!.summary).toBe("Refactored with the answer: You pick, low-risk");
-    expect(s.harness.started).toHaveLength(1);
-    // And the watchdog counts again after the answer: no infrastructure timeout was recorded
     expect(run!.error).toBeUndefined();
+    // And no second turn starts
+    await s.noMoreTurns(1);
   });
 
   it("Scenario: the turn stopped while waiting, and a late answer starts the next turn with it", async () => {
@@ -139,6 +150,7 @@ describe("Feature: an agent's question in a Simple factory", () => {
     const tree = sampleTree();
     tree["factory.yaml"] = `${tree["factory.yaml"]}flow: simple\nfollowUpPermission: RUN_CREATOR\n`;
     expect(s.kiln.defs.apply(tree, { author: "test" }).ok).toBe(true);
+    expect(s.kiln.runs.mayFollowUpTask({ factory: "webapp", definitionSha: s.kiln.defs.require("webapp").appliedSha!, requester: "alice@acme.test" }, "bob@acme.test")).toBe(false);
     // And the agent's turn stopped while its question was open
     const wi = await s.aPersonStartsATask("alice@acme.test", "refactor a small part of the code");
     const gate = await s.theAgentAsks(wi);
@@ -149,6 +161,21 @@ describe("Feature: an agent's question in a Simple factory", () => {
     // Then the next turn starts with the answer anyway
     await s.turnsStarted(2);
     expect(s.harness.started[1]!.prompt).toContain("You pick, low-risk");
+  });
+
+  it("Scenario: the turn stopped while waiting, and a late decline starts the next turn with it", async () => {
+    // Given a task whose agent asked a question, and whose turn stopped before anyone answered
+    const stop = new AbortController();
+    const s = givenASimpleFactory(agent(stop.signal));
+    const wi = await s.aPersonStartsATask("alice@acme.test", "refactor a small part of the code");
+    const gate = await s.theAgentAsks(wi);
+    stop.abort();
+    await s.theTurnEnds(wi);
+    // When the person declines it in the inbox with a reason
+    await s.theyDeclineInTheInbox(gate, "alice@acme.test", "not now, just fix the README");
+    // Then the next turn starts with the decline
+    await s.turnsStarted(2);
+    expect(s.harness.started[1]!.prompt).toContain(`Declined your question "${QUESTION}": not now, just fix the README`);
   });
 
   it("Scenario: nobody answers in time, so the agent ends its turn; the answer later starts the next turn", async () => {

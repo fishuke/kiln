@@ -1,11 +1,11 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createTestKiln, sampleTree, type WorkItem } from "@kiln/engine";
 import { ClaudeCodeAdapter } from "@kiln/harness";
 import { FakeForge } from "@kiln/integrations";
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 
 /**
  * The whole Simple factory pipeline with a real Claude Code agent: a person files a small bug or refactor, the agent
@@ -66,16 +66,19 @@ function liveFactory() {
   forge.createRepo(REPO, APP);
   const tree = sampleTree();
   tree["factory.yaml"] = `${tree["factory.yaml"]!.replace("model: claude-sonnet-5-5", `model: ${model}`)}flow: simple\n`;
-  const { kiln } = createTestKiln({ forge, preview: false, harness: () => {
-      const real = new ClaudeCodeAdapter("claude");
-      return { type: real.type, start: (o) => (process.env.KILN_LIVE_DEBUG && console.error("INSTRUCTIONS:\n" + o.instructions), real.start(o)) } as ClaudeCodeAdapter;
-    }, tree });
+  const { kiln } = createTestKiln({ forge, preview: false, harness: () => new ClaudeCodeAdapter("claude"), tree });
   return { kiln, forge };
 }
 
 /** The pull request's branch, checked out fresh from the forge. */
+const checkouts: string[] = [];
+afterAll(() => {
+  for (const dir of checkouts) rmSync(dir, { recursive: true, force: true });
+});
+
 function checkout(forge: FakeForge, branch: string) {
   const dir = mkdtempSync(join(tmpdir(), "kiln-live-checkout-"));
+  checkouts.push(dir);
   execFileSync("git", ["clone", "-q", "-b", branch, forge.cloneUrl(REPO), dir]);
   return dir;
 }
@@ -106,7 +109,6 @@ describe.skipIf(!live)("live: the Simple factory pipeline with a real agent", ()
     const done = await turnFinished(kiln, wi);
     // Then the agent's turn succeeded and Kiln opened the pull request on the factory's repository
     const runs = kiln.runs.list({ workItemId: wi.id });
-    if (!runs.some((r) => r.status === "succeeded")) console.error(JSON.stringify(runs.map((r) => ({ status: r.status, error: r.error, summary: r.summary, events: kiln.runs.events(r.id).slice(-8) })), null, 1));
     expect(runs.map((r) => r.status)).toContain("succeeded");
     expect(done.state).toBe("handed_off");
     const pr = forge.pulls.find((p) => p.repo === `${REPO.owner}/${REPO.name}`);
@@ -152,7 +154,6 @@ describe.skipIf(!live)("live: the Simple factory pipeline with a real agent", ()
     expect(readFileSync(join(dir, "index.html"), "utf8")).not.toMatch(/count \+= 2/);
     // And the run saved a video of the page working, and the pull request links it as evidence
     const videos = kiln.runs.list({ workItemId: wi.id }).flatMap((r) => r.artifacts).filter((a) => a.kind === "video");
-    if (!videos.length && process.env.KILN_LIVE_DEBUG) for (const r of kiln.runs.list({ workItemId: wi.id })) console.error(r.summary, JSON.stringify(kiln.runs.events(r.id).filter((e) => e.type !== "reasoning").map((e) => [e.type, e.text?.slice(0, 300), e.type === "tool_call" ? JSON.stringify(e.data).slice(0, 400) : undefined]), null, 1));
     expect(videos.length, "the agent recorded a video").toBeGreaterThan(0);
     expect(videos[0]!.size ?? 0).toBeGreaterThan(1000);
     const body = forge.pulls.find((p) => p.number === pr!.number)!.body ?? "";

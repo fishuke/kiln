@@ -557,6 +557,7 @@ export const C = {
   decisions: "decision_logs",
   memories: "memories",
   skills: "skill_listings",
+  followThrough: "session_follow_through",
   proposals: "proposals",
   benchmarks: "benchmark_results",
   audit: "audit",

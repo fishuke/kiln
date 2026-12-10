@@ -172,6 +172,8 @@ export class Workflow {
     dedupe?: boolean;
     /** A session work item (ADR-021): `directAgent` works it in turns, in one kept sandbox. */
     session?: boolean;
+    /** owner/name of the factory repository to change, when the request already knows it. */
+    repo?: string;
   }): Promise<WorkItem & { deduplicated?: { into: string; reason: string; score: number } }> {
     // The same incident reported again (an alarm and a user report, or the same alert twice) joins the open task.
     if (input.dedupe !== false) {
@@ -213,6 +215,10 @@ export class Workflow {
       createdAt: now,
       updatedAt: now,
     };
+    if (input.repo) {
+      if (resolved.factory.repositories.some((r) => `${r.owner}/${r.name}`.toLowerCase() === input.repo!.toLowerCase())) setRepos(wi, [{ repo: input.repo, role: "changed" }]);
+      else this.k.audit("kiln", "work_item.repo_ignored", id, { repo: input.repo, reason: "not a repository of the factory" });
+    }
     // A simple factory: every request is one agent's session, whatever started it.
     const session = input.session || (resolved.factory.flow === "simple" && !input.pipeline);
     if (session) {
@@ -1626,6 +1632,24 @@ export class Workflow {
       this.k.audit(by, "work_item.followup_declined", id, { via });
       return;
     }
+    await this.feedSession(id, by, text);
+  }
+
+  /**
+   * Kiln's own news for a session's agent (its CI failed, its pull request conflicts): `prompt` is fed in like a
+   * person's message, without the follow-up permission a person needs, and `summary` shows on the task. False when the
+   * task is not a live session.
+   */
+  async sessionNotice(id: string, prompt: string, summary: string): Promise<boolean> {
+    const wi = this.get(id) as Item | undefined;
+    if (!wi || !this.isSession(wi) || !isActive(wi.state)) return false;
+    this.say(wi, "kiln", "system", summary);
+    this.save(wi);
+    await this.feedSession(id, "kiln", prompt);
+    return true;
+  }
+
+  private async feedSession(id: string, by: string, text: string) {
     const live = this.k.runs.list({ workItemId: id }).find((r) => this.k.runs.isActive(r.id) && r.status === "running");
     if (live) {
       try {

@@ -42,3 +42,7 @@ Everything else Kiln enforces stays the same:
 - A sandbox that stays alive costs memory while a session waits. The factory's idle limit (default 24 hours) bounds it. After the limit, the next reply starts cold from the conversation so far, as follow-ups do today.
 - Kiln keeps Claude session files only inside the sandbox. Losing the sandbox loses the memory, not the work: the branch is pushed after every turn.
 - A session factory still uses Kiln's audit, redaction, cost tracking and merge gate.
+
+## Amendment (2026-12-09): follow-through
+
+Kiln itself now starts session turns, not only a person's reply (issues 49, 50 and 52). On the engine tick it reads each live session's pull requests and feeds the same session a notice when CI fails on the head commit, when the pull request conflicts with its base, or when it is behind a base that must be up to date. At most 3 notices per pull request and kind, then a person is told. After a merge it watches the merge commit's checks for 45 minutes and starts a new session to fix the base branch when they fail. Kiln never merges, approves, rebases or force-pushes here; the agent commits and Kiln pushes as after any turn.

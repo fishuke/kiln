@@ -23,6 +23,7 @@
     "health": "node scripts/health.mjs",
     "format": "prettier --write .",
     "smoke:claude": "tsx scripts/smoke-claude.ts",
+    "test:live": "bash scripts/live-test.sh",
     "site:deploy": "pnpm docs:site && cd website && npx -y wrangler@4 deploy",
     "video:promo": "node docs/video/render.mjs docs/video/promo.html kiln-promo",
     "video:factory": "node docs/video/render.mjs website/factory.html kiln-factory",

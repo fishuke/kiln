@@ -11,7 +11,28 @@ const ev = (
 const SESSION =
   "---\nagent: implement\nsession: true\ntriggers:\n  - provider: linear\n    event: agent_session_created\n---\n";
 
-function sessionKiln(script: FakeScript) {
+/** The session's state, as the workflow keeps it. */
+const sessionOf = (kiln: ReturnType<typeof createTestKiln>["kiln"], id: string) =>
+  (kiln.workflow.get(id) as unknown as { session: { pending: unknown[]; videoAsked?: boolean } }).session;
+
+/** Waits until `turns` turns started (if given), no run of the task is live and the session has nothing pending. */
+async function settled(kiln: ReturnType<typeof createTestKiln>["kiln"], id: string, turns?: number) {
+  for (let i = 0; i < 1000; i++) {
+    const runs = kiln.runs.list({ workItemId: id });
+    const wi = kiln.workflow.get(id)!;
+    if ((turns === undefined || runs.length >= turns) && !runs.some((r) => kiln.runs.isLive(r.id)) && wi.state !== "building" && !sessionOf(kiln, id)?.pending.length) return;
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  throw new Error("the session did not settle");
+}
+
+/** The sample tree with extra lines in factory.yaml. */
+function withFactory(tree: ReturnType<typeof sampleTree>, extra?: string) {
+  if (extra) tree["factory.yaml"] = `${tree["factory.yaml"]}${extra}`;
+  return tree;
+}
+
+function sessionKiln(script: FakeScript, opts: { questionWaitMinutes?: number; factoryExtra?: string } = {}) {
   const harness = new FakeHarness(script);
   const linear = new FakeLinearAgentApi();
   const forge = new FakeForge();
@@ -20,7 +41,8 @@ function sessionKiln(script: FakeScript) {
     preview: false,
     harness: () => harness,
     adapters: { linearAgent: linear },
-    tree: sampleTree({ "automations/linear/automation.md": SESSION }),
+    ...(opts.questionWaitMinutes !== undefined ? { questionWaitMinutes: opts.questionWaitMinutes } : {}),
+    tree: withFactory(sampleTree({ "automations/linear/automation.md": SESSION }), opts.factoryExtra),
   });
   const start = async (text = "fix the login") => {
     const { started } = await kiln.automations.handle(
@@ -141,6 +163,215 @@ describe("session work items (ADR-021)", () => {
       "heard: use the blue button",
     );
     expect(harness.started).toHaveLength(1);
+  });
+
+  it("starts the next turn with the answer when the run that asked has stopped waiting", async () => {
+    const giveUp = new AbortController();
+    const { kiln, harness, start } = sessionKiln(async (ctx) => {
+      if (ctx.opts.resume) return { summary: `Continued with: ${ctx.opts.prompt}` };
+      ctx.emit({ type: "session", id: "claude-1" });
+      const answer = await ctx.opts.onQuestion!({ questions: [{ question: "Which part?", options: [{ label: "You pick" }, { label: "I'll name it" }] }] }, giveUp.signal);
+      return { summary: JSON.stringify(answer) };
+    });
+    const wi = await start("refactor a small part of the code");
+    for (let i = 0; i < 200 && !kiln.gates.list({ workItemId: wi.id, state: "open" }).length; i++) await new Promise((r) => setTimeout(r, 10));
+    // The run stops waiting (the watchdog or a stop), and its turn ends; the question is still open.
+    giveUp.abort();
+    await waitFor(kiln, wi.id, ["handed_off"]);
+    const gate = kiln.gates.list({ workItemId: wi.id, state: "open" })[0]!;
+    await kiln.gates.decide(gate.id, { decision: "answer", answer: "You pick", by: "linear", via: "web" });
+    for (let i = 0; i < 200 && harness.started.length < 2; i++) await new Promise((r) => setTimeout(r, 10));
+    await waitFor(kiln, wi.id, ["handed_off"]);
+    expect(harness.started).toHaveLength(2);
+    expect(harness.started[1]!.prompt).toContain('Answer to your question "Which part?": You pick');
+  });
+
+  it("gives an answer to the run that waits for it, without starting another turn", async () => {
+    const { kiln, harness, start } = sessionKiln(async (ctx) => {
+      ctx.emit({ type: "session", id: "claude-1" });
+      const answer = await ctx.opts.onQuestion!({ questions: [{ question: "Which part?", options: [{ label: "You pick" }, { label: "I'll name it" }] }] }, new AbortController().signal);
+      return { summary: JSON.stringify(answer) };
+    });
+    const wi = await start("refactor a small part of the code");
+    for (let i = 0; i < 200 && !kiln.gates.list({ workItemId: wi.id, state: "open" }).length; i++) await new Promise((r) => setTimeout(r, 10));
+    const gate = kiln.gates.list({ workItemId: wi.id, state: "open" })[0]!;
+    await kiln.gates.decide(gate.id, { decision: "answer", answer: "You pick", by: "linear", via: "web" });
+    await waitFor(kiln, wi.id, ["handed_off"]);
+    await new Promise((r) => setTimeout(r, 200));
+    expect(harness.started).toHaveLength(1);
+    expect(kiln.runs.list({ workItemId: wi.id })[0]!.summary).toContain("You pick");
+  });
+
+  it("takes a late answer from anyone who may answer, even when only the requester may follow up", async () => {
+    const giveUp = new AbortController();
+    const { kiln, harness, start } = sessionKiln(
+      async (ctx) => {
+        if (ctx.opts.resume) return { summary: "continued" };
+        ctx.emit({ type: "session", id: "claude-1" });
+        return { summary: JSON.stringify(await ctx.opts.onQuestion!({ questions: [{ question: "Which part?", options: [{ label: "You pick" }] }] }, giveUp.signal)) };
+      },
+      { factoryExtra: "followUpPermission: RUN_CREATOR\n" },
+    );
+    const wi = await start("refactor a small part of the code");
+    for (let i = 0; i < 200 && !kiln.gates.list({ workItemId: wi.id, state: "open" }).length; i++) await new Promise((r) => setTimeout(r, 10));
+    giveUp.abort();
+    await waitFor(kiln, wi.id, ["handed_off"]);
+    const gate = kiln.gates.list({ workItemId: wi.id, state: "open" })[0]!;
+    // An admin of the factory, not the requester.
+    await kiln.gates.decide(gate.id, { decision: "answer", answer: "You pick", by: "admin@acme.test", via: "web", override: true });
+    for (let i = 0; i < 200 && harness.started.length < 2; i++) await new Promise((r) => setTimeout(r, 10));
+    expect(harness.started).toHaveLength(2);
+    expect(harness.started[1]!.prompt).toContain('Answer to your question "Which part?": You pick');
+  });
+
+  it("starts the next turn with a decline that comes after the turn ended", async () => {
+    const giveUp = new AbortController();
+    const { kiln, harness, start } = sessionKiln(async (ctx) => {
+      if (ctx.opts.resume) return { summary: "continued" };
+      ctx.emit({ type: "session", id: "claude-1" });
+      return { summary: JSON.stringify(await ctx.opts.onQuestion!({ questions: [{ question: "Which part?", options: [{ label: "You pick" }] }] }, giveUp.signal)) };
+    });
+    const wi = await start("refactor a small part of the code");
+    for (let i = 0; i < 200 && !kiln.gates.list({ workItemId: wi.id, state: "open" }).length; i++) await new Promise((r) => setTimeout(r, 10));
+    giveUp.abort();
+    await waitFor(kiln, wi.id, ["handed_off"]);
+    const gate = kiln.gates.list({ workItemId: wi.id, state: "open" })[0]!;
+    await kiln.gates.decide(gate.id, { decision: "reject", answer: "not now, just fix the README", by: "linear", via: "web" });
+    for (let i = 0; i < 200 && harness.started.length < 2; i++) await new Promise((r) => setTimeout(r, 10));
+    expect(harness.started).toHaveLength(2);
+    expect(harness.started[1]!.prompt).toContain('Declined your question "Which part?": not now, just fix the README');
+  });
+
+  it("ends the turn when nobody answers in time, and the answer starts the next turn", async () => {
+    const { kiln, harness, start } = sessionKiln(
+      async (ctx) => {
+        if (ctx.opts.resume) return { summary: "continued" };
+        ctx.emit({ type: "session", id: "claude-1" });
+        return { summary: JSON.stringify(await ctx.opts.onQuestion!({ questions: [{ question: "Which part?", options: [{ label: "You pick" }] }] }, new AbortController().signal)) };
+      },
+      { questionWaitMinutes: 0.002 },
+    );
+    const wi = await start("refactor a small part of the code");
+    await waitFor(kiln, wi.id, ["handed_off"]);
+    const first = kiln.runs.list({ workItemId: wi.id })[0]!;
+    expect(first.summary).toContain("end your turn now, with the question as your reply");
+    const gate = kiln.gates.list({ workItemId: wi.id, state: "open" })[0]!;
+    await kiln.gates.decide(gate.id, { decision: "answer", answer: "You pick", by: "linear", via: "web" });
+    for (let i = 0; i < 200 && harness.started.length < 2; i++) await new Promise((r) => setTimeout(r, 10));
+    expect(harness.started).toHaveLength(2);
+  });
+
+  it("asks once for a video when a turn changed what people see without one, and links it from the pull request", async () => {
+    const { kiln, harness, forge, start } = sessionKiln(async (ctx) => {
+      const dir = ctx.opts.cwd ? `${ctx.opts.cwd}/` : "";
+      if (!ctx.opts.resume) {
+        ctx.emit({ type: "session", id: "claude-1" });
+        await ctx.opts.sandbox.writeFile(`${dir}index.html`, "<button>Add one</button>\n");
+        return { summary: "Fixed the button." };
+      }
+      await ctx.opts.sandbox.writeFile(`${dir}.kiln/artifacts/add-to-cart.webm`, "x".repeat(2000));
+      return { summary: "The video shows one item added per click." };
+    });
+    const wi = await start("the button adds two items");
+    for (let i = 0; i < 300 && harness.started.length < 2; i++) await new Promise((r) => setTimeout(r, 10));
+    await waitFor(kiln, wi.id, ["handed_off"]);
+    for (let i = 0; i < 300 && kiln.runs.list({ workItemId: wi.id }).some((r) => kiln.runs.isLive(r.id)); i++) await new Promise((r) => setTimeout(r, 10));
+    expect(harness.started).toHaveLength(2);
+    expect(harness.started[1]!.prompt).toContain("Your change touches what people see (index.html) but no video of it working was saved.");
+    const done = await waitFor(kiln, wi.id, ["handed_off"]);
+    const body = forge.pulls.find((p) => p.number === done.pr!.number)!.body ?? "";
+    expect(body).toMatch(/## Evidence\n- Video: \[add-to-cart\.webm\]/);
+  });
+
+  it("asks for no video when the change is not visible", async () => {
+    const { kiln, harness, start } = sessionKiln(async (ctx) => {
+      const dir = ctx.opts.cwd ? `${ctx.opts.cwd}/` : "";
+      ctx.emit({ type: "session", id: "claude-1" });
+      await ctx.opts.sandbox.writeFile(`${dir}src/cart.js`, "export const total = () => 0;\n");
+      await ctx.opts.sandbox.writeFile(`${dir}src/cart.test.tsx`, "// test\n");
+      return { summary: "Fixed the total." };
+    });
+    const wi = await start("the total is wrong");
+    await settled(kiln, wi.id);
+    expect(harness.started).toHaveLength(1);
+    expect(sessionOf(kiln, wi.id)).toMatchObject({ pending: [] });
+    expect(sessionOf(kiln, wi.id).videoAsked).toBeUndefined();
+  });
+
+  it("asks for no video when the turn saved one", async () => {
+    const { kiln, harness, start } = sessionKiln(async (ctx) => {
+      const dir = ctx.opts.cwd ? `${ctx.opts.cwd}/` : "";
+      ctx.emit({ type: "session", id: "claude-1" });
+      await ctx.opts.sandbox.writeFile(`${dir}index.html`, "<button>Add one</button>\n");
+      await ctx.opts.sandbox.writeFile(`${dir}.kiln/artifacts/add-to-cart.webm`, "x".repeat(2000));
+      return { summary: "Fixed the button; the video shows it." };
+    });
+    const wi = await start("the button adds two items");
+    await settled(kiln, wi.id);
+    expect(harness.started).toHaveLength(1);
+    expect(sessionOf(kiln, wi.id).videoAsked).toBeUndefined();
+  });
+
+  it("asks for a video once per task, and not after a failed turn or one that ended on its question", async () => {
+    let turn = 0;
+    const { kiln, harness, start, say } = sessionKiln(async (ctx) => {
+      const dir = ctx.opts.cwd ? `${ctx.opts.cwd}/` : "";
+      turn += 1;
+      ctx.emit({ type: "session", id: "claude-1" });
+      await ctx.opts.sandbox.writeFile(`${dir}index-${turn}.html`, `<p>${turn}</p>\n`);
+      if (ctx.opts.prompt.includes("[fail]")) throw new Error("the agent crashed");
+      if (ctx.opts.prompt.includes("[ask]")) {
+        const answer = await ctx.opts.onQuestion!({ questions: [{ question: "Which page?", options: [{ label: "Home" }] }] }, AbortSignal.abort());
+        return { summary: JSON.stringify(answer) };
+      }
+      return { summary: "Changed the page." };
+    });
+    // A failed turn: no request.
+    const wi = await start("[fail] change the page");
+    await settled(kiln, wi.id);
+    expect(harness.started).toHaveLength(1);
+    // A turn that ended on its open question: no request.
+    await say("[ask] change the page");
+    await settled(kiln, wi.id, 2);
+    expect(harness.started).toHaveLength(2);
+    expect(kiln.gates.list({ workItemId: wi.id, state: "open" }).some((g) => g.kind === "question")).toBe(true);
+    expect(sessionOf(kiln, wi.id).videoAsked).toBeUndefined();
+    // The decline starts a turn that succeeds without a video: one request follows it.
+    await kiln.gates.decide(kiln.gates.list({ workItemId: wi.id, state: "open" })[0]!.id, { decision: "reject", by: "linear", via: "web" });
+    await settled(kiln, wi.id, 4);
+    expect(harness.started[2]!.prompt).toContain('Declined your question "Which page?"');
+    expect(harness.started[3]!.prompt).toContain("no video of it working was saved");
+    expect(sessionOf(kiln, wi.id).videoAsked).toBe(true);
+    // The next turn without a video gets no second request.
+    const count = harness.started.length;
+    await say("change it once more");
+    await settled(kiln, wi.id, count + 1);
+    expect(harness.started).toHaveLength(count + 1);
+  });
+
+  it("starts the next turn with a late answer when stop ended the turn but the agent never gave up the question", async () => {
+    const { kiln, harness, start } = sessionKiln(async (ctx) => {
+      if (ctx.opts.resume) return { summary: "continued" };
+      ctx.emit({ type: "session", id: "claude-1" });
+      // A harness whose stop ends the session without aborting the question it is waiting on.
+      const stopped = (async () => {
+        while (!ctx.signal.cancelled) await new Promise((r) => setTimeout(r, 5));
+        return { summary: "stopped" };
+      })();
+      const asked = ctx.opts.onQuestion!({ questions: [{ question: "Which part?", options: [{ label: "You pick" }] }] }, new AbortController().signal).then((a) => ({ summary: JSON.stringify(a) }));
+      return Promise.race([stopped, asked]);
+    });
+    const wi = await start("refactor a small part of the code");
+    for (let i = 0; i < 200 && !kiln.gates.list({ workItemId: wi.id, state: "open" }).length; i++) await new Promise((r) => setTimeout(r, 10));
+    await kiln.workflow.stopSession(wi.id, "linear");
+    await waitFor(kiln, wi.id, ["handed_off"]);
+    for (let i = 0; i < 200 && kiln.runs.list({ workItemId: wi.id }).some((r) => kiln.runs.isLive(r.id)); i++) await new Promise((r) => setTimeout(r, 10));
+    const gate = kiln.gates.list({ workItemId: wi.id, state: "open" })[0]!;
+    expect(kiln.runs.awaitsAnswer(gate.id)).toBe(false);
+    await kiln.gates.decide(gate.id, { decision: "answer", answer: "You pick", by: "linear", via: "web" });
+    for (let i = 0; i < 200 && harness.started.length < 2; i++) await new Promise((r) => setTimeout(r, 10));
+    expect(harness.started).toHaveLength(2);
+    expect(harness.started[1]!.prompt).toContain('Answer to your question "Which part?": You pick');
   });
 
   it("stops the running turn on stop", async () => {

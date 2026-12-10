@@ -80,11 +80,14 @@ export type RunLimitOptions = {
 export class RunLimiter {
   /** Why the run was stopped, once it was. */
   stopped?: KilnError;
-  private readonly startedAt: number;
+  private startedAt: number;
   /** Unset until the agent starts: preparing the sandbox counts toward the max duration only. */
   private lastActivity?: number;
   private readonly timer: ReturnType<typeof setInterval>;
   private grace?: ReturnType<typeof setTimeout>;
+  /** Waits on a person in progress, and when the first of them began. */
+  private waiting = 0;
+  private waitingSince = 0;
   private giveUp!: () => void;
   private readonly abandoned = new Promise<void>((r) => (this.giveUp = r));
 
@@ -103,7 +106,24 @@ export class RunLimiter {
     this.lastActivity = this.clock.now().getTime();
   }
 
+  /**
+   * The run waits on a person (the agent asked a question). Until the returned function is called the run
+   * is not stalled, and the wait counts toward neither limit: the agent is idle, not stuck.
+   */
+  wait(): () => void {
+    if (this.waiting++ === 0) this.waitingSince = this.clock.now().getTime();
+    let done = false;
+    return () => {
+      if (done) return;
+      done = true;
+      if (--this.waiting > 0) return;
+      this.startedAt += this.clock.now().getTime() - this.waitingSince;
+      this.touch();
+    };
+  }
+
   check() {
+    if (this.waiting > 0) return;
     const now = this.clock.now().getTime();
     const { stallMinutes, maxMinutes } = this.opts;
     if (maxMinutes && now - this.startedAt >= maxMinutes * 60_000)

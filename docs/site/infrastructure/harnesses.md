@@ -151,6 +151,20 @@ On the task page, the running agent's activity (messages, commands, tool calls a
 
 Each steering message is kept on the run record, counted as a human touch on the work item, and written to the audit log. A resumed run gets the steering messages so far. Steering a run that has finished fails.
 
+## Test the pipeline on your machine
+
+`pnpm test:live`, run from a Kiln checkout, runs a Simple factory end to end with a real Claude Code agent: a small bug fix with a test, a small refactor and a change to a page that comes with a video. Each ends in a pull request. It also checks that an agent's question waits for the answer and continues after it. The agent works in temporary folders on your machine against local git repositories, not in Docker, and nothing is pushed anywhere. A full run takes a few minutes and a few dollars of model usage.
+
+It needs `git`, the Claude Code CLI and Playwright with Chromium (`npm i -g playwright && npx playwright install chromium`), and checks all three before it starts.
+
+| To use | Set |
+| --- | --- |
+| Your Claude login | Nothing. Run `claude` once to sign in. |
+| Amazon Bedrock | `CLAUDE_CODE_USE_BEDROCK=1`, `AWS_REGION`, AWS credentials and `KILN_LIVE_MODEL` with a Bedrock model ID such as `eu.anthropic.claude-sonnet-4-6`. |
+| Another model | `KILN_LIVE_MODEL`. The default is `claude-sonnet-5-5`. |
+
+Extra arguments go to Vitest, so `pnpm test:live -t "small bug"` runs one case.
+
 ## Related pages
 
 - [Factory agents](../configuration/agents.md)

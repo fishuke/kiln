@@ -42,6 +42,8 @@ class StoppedError extends Error {}
 const STAGE_RETRY_MS = [1, 2, 5, 10, 20, 30].map((m) => m * 60_000);
 /** How many restarts in a row may cut off the same stage before the task stops instead of picking up again. */
 const RESTART_RESUMES = 2;
+/** Agent-foreman events that show the task moved on since the last restart (ADR-025). */
+const RESTART_RESETS: ForemanEvent["type"][] = ["run_finished", "message", "gate_decided", "ci"];
 
 function specFrom(wi: WorkItem, res: SpecResult, run: Run): NonNullable<WorkItem["spec"]> {
   return {
@@ -183,6 +185,8 @@ export class Workflow {
     dedupe?: boolean;
     /** A session work item (ADR-021): `directAgent` works it in turns, in one kept sandbox. */
     session?: boolean;
+    /** owner/name of the factory repository to change, when the request already knows it. */
+    repo?: string;
   }): Promise<WorkItem & { deduplicated?: { into: string; reason: string; score: number } }> {
     // The same incident reported again (an alarm and a user report, or the same alert twice) joins the open task.
     if (input.dedupe !== false) {
@@ -224,6 +228,10 @@ export class Workflow {
       createdAt: now,
       updatedAt: now,
     };
+    if (input.repo) {
+      if (resolved.factory.repositories.some((r) => `${r.owner}/${r.name}`.toLowerCase() === input.repo!.toLowerCase())) setRepos(wi, [{ repo: input.repo, role: "changed" }]);
+      else this.k.audit("kiln", "work_item.repo_ignored", id, { repo: input.repo, reason: "not a repository of the factory" });
+    }
     // A simple factory: every request is one agent's session, whatever started it.
     const session = input.session || (resolved.factory.flow === "simple" && !input.pipeline);
     if (session) {
@@ -343,6 +351,8 @@ export class Workflow {
   private unblock(id: string, reason: string) {
     const wi = this.get(id)!;
     wi.blockedReason = undefined;
+    // A person sent it back to work: restarts count afresh.
+    wi.restarts = undefined;
     wi.foreman = { turns: wi.foreman?.turns ?? 0, idleTurns: 0, failedTurns: 0 };
     this.save(wi);
     this.move(wi, "building", reason);
@@ -353,6 +363,8 @@ export class Workflow {
     const wi = this.get(id)!;
     wi.blockedReason = undefined;
     wi.loops = {};
+    // A person sent it back to work: restarts count afresh.
+    wi.restarts = undefined;
     this.save(wi);
     const stage = wi.plan?.stages[wi.plan.cursor];
     this.move(wi, stage?.kind === "spec" ? "planning" : "building", reason);
@@ -361,7 +373,7 @@ export class Workflow {
 
   /**
    * After a restart no stage is in flight. A task that was working picks up again at the stage that was cut off: every
-   * stage can run again, as a retry does. If restarts keep cutting off the same stage (the stage may be what brings Kiln
+   * stage can run again. Unlike Retry, its loop counts are kept. If restarts keep cutting off the same stage (the stage may be what brings Kiln
    * down), it stops as blocked after `restartResumes` tries (default 2) instead. A session's turn, which owes a person an
    * answer, stops as blocked too. CI waits resume on the tick.
    */
@@ -381,29 +393,35 @@ export class Workflow {
       const at = this.restartPoint(item);
       const count = item.restarts?.at === at ? item.restarts.count + 1 : 1;
       if (count > limit) {
-        this.park(wi.id, `Kiln restarted ${count} times while this task was at ${at}, so it stopped instead of trying again. Retry or send a message to continue.`);
+        const why = limit === 0 ? "picking up after a restart is turned off" : `Kiln restarted ${count} times in a row while this task was at ${at}`;
+        this.park(wi.id, `Kiln restarted while this task was working and ${why}, so it stopped. Retry or send a message to continue.`);
         stopped.push(wi.id);
         continue;
       }
+      // Runs the restart cut off ended after the task's last save; read that before this save moves it.
+      const since = item.updatedAt;
       item.restarts = { at, count };
       if (!this.isAgentMode(item)) this.say(item, "kiln", "system", `Kiln restarted while this task was working. Picking up again at ${at}.`);
       this.save(item);
       resumed.push(wi.id);
+      this.k.audit("kiln:restart", "work_item.resumed_after_restart", wi.id, { at, count });
       // An agent foreman picks up where it was: it hears which runs were cut off and decides.
       if (this.isAgentMode(item)) {
-        const cut = this.k.runs.list({ workItemId: wi.id }).filter((r) => r.status !== "succeeded" && r.finishedAt && r.finishedAt >= wi.updatedAt && r.stage !== "foreman");
+        const cut = this.k.runs.list({ workItemId: wi.id }).filter((r) => r.status !== "succeeded" && r.finishedAt && r.finishedAt >= since && r.stage !== "foreman");
         this.queue(wi.id, "restarted", `Kiln restarted while this task was working.${cut.length ? ` Runs cut off: ${cut.map((r) => `${r.agent} (${r.id})`).join(", ")}.` : ""} Decide what to run again.`);
         continue;
       }
-      this.k.audit("kiln:restart", "work_item.resumed_after_restart", wi.id, { at, count });
       void this.advance(wi.id);
     }
     return { resumed, stopped };
   }
 
-  /** Where a restart cut a task off: the same point twice in a row counts toward the restart limit. */
+  /**
+   * Where a restart cut a task off: the same point twice in a row counts toward the restart limit. An agent foreman's
+   * turns move on with every restart, so its count stays until a run or a person moves the task on (see `queue`).
+   */
   private restartPoint(wi: Item): string {
-    if (wi.plan?.mode === "agent") return `foreman turn ${wi.foreman?.turns ?? 0}`;
+    if (wi.plan?.mode === "agent") return "the foreman's work";
     const stage = wi.plan?.stages[wi.plan.cursor];
     return stage ? `stage ${stage.id}` : "the start";
   }
@@ -477,9 +495,10 @@ export class Workflow {
         this.save(wi);
       }
       const r = await this.step(wi);
-      // The stage finished: a restart from here on counts afresh.
+      // The stage finished or now waits: a restart from here on counts afresh. An agent foreman's turn only starts runs,
+      // so its count stays until one of them finishes (see `queue`).
       const after = this.get(id);
-      if (r === "continue" && after?.restarts) {
+      if (after?.restarts && !this.isAgentMode(after)) {
         after.restarts = undefined;
         this.save(after);
       }
@@ -745,6 +764,10 @@ export class Workflow {
       await this.absorbRun(wi, e.runId);
       this.k.store.put<ForemanEvent>(C.foremanEvents, { ...e, absorbed: true });
     }
+    // A run finished in this process, CI finished or a person moved the task on after the last restart: a restart
+    // from here on counts afresh (ADR-025). Done here, under the per-item lock, so a concurrent save cannot undo it.
+    const sinceRestart = events.slice(events.findLastIndex((e) => e.type === "restarted") + 1);
+    if (wi.restarts && sinceRestart.some((e) => RESTART_RESETS.includes(e.type))) wi.restarts = undefined;
     st.turns += 1;
     if (wi.state === "received") wi = this.move(wi, "triaging", "the foreman is on it");
     this.save(wi);
@@ -1078,8 +1101,7 @@ export class Workflow {
   }
 
   private async triage(wi: Item, stage: PlanStage): Promise<StepResult> {
-    // Already triaging: a restart cut the stage off and it runs again.
-    if (wi.state !== "triaging") wi = this.move(wi, "triaging", "triage started");
+    wi = this.move(wi, "triaging", "triage started");
     const r = this.resolved(wi);
     const recent = this.k.tracker ? (await this.k.tracker.listRecent(20).catch(() => [])).map((i) => `${i.key}: ${i.title}`) : [];
     const outcome = await runDecision("triage", r.parsed.decisions.triage ?? BUILTIN_DECISIONS.triage!, { title: wi.title, body: wi.body, recent_titles: recent }, this.k.decide);
@@ -1536,7 +1558,7 @@ export class Workflow {
   }
 
   private async review(wi: Item, stage: PlanStage): Promise<StepResult> {
-    if (wi.state !== "reviewing") wi = this.move(wi, "reviewing", "review started");
+    wi = this.move(wi, "reviewing", "review started");
     const r = this.resolved(wi);
     const riskState = await this.diffSummary(wi);
     const risk = await runDecision("review-risk", r.parsed.decisions["review-risk"] ?? BUILTIN_DECISIONS["review-risk"]!, riskState, this.k.decide);
@@ -1686,6 +1708,24 @@ export class Workflow {
       return;
     }
     this.unparkSession(id, by);
+    await this.feedSession(id, by, text);
+  }
+
+  /**
+   * Kiln's own news for a session's agent (its CI failed, its pull request conflicts): `prompt` is fed in like a
+   * person's message, without the follow-up permission a person needs, and `summary` shows on the task. False when the
+   * task is not a live session.
+   */
+  async sessionNotice(id: string, prompt: string, summary: string): Promise<boolean> {
+    const wi = this.get(id) as Item | undefined;
+    if (!wi || !this.isSession(wi) || !isActive(wi.state)) return false;
+    this.say(wi, "kiln", "system", summary);
+    this.save(wi);
+    await this.feedSession(id, "kiln", prompt);
+    return true;
+  }
+
+  private async feedSession(id: string, by: string, text: string) {
     const live = this.k.runs.list({ workItemId: id }).find((r) => this.k.runs.isActive(r.id) && r.status === "running");
     if (live) {
       try {

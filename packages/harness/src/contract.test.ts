@@ -524,9 +524,52 @@ describe("command guard hook", () => {
       expect(connectTo).toBe("kiln-api.example:443");
       expect(r.status).toBe(2);
       expect(r.stderr).toContain("Kiln guard unreachable");
+      // The agent and the run's log say what failed and where, so an admin can fix the path.
+      expect(r.stderr).toContain("proxy answered 403");
+      expect(r.stderr).toContain("https://kiln-api.example/api/v1/guard");
+      expect(r.stderr).toContain("KILN_SANDBOX_URL");
     } finally {
       proxy.close();
     }
+  });
+
+  it("blocks (never crashes open) when something that is not the guard answers 200", async () => {
+    // Claude Code runs the command when a hook crashes; only exit code 2 blocks it.
+    const page = createServer((_req, res) => res.end("<html>sign in</html>"));
+    const port = await listen(page);
+    try {
+      const r = await runHook(await hookFor(`http://127.0.0.1:${port}/api/v1/guard`), {});
+      expect(r.status).toBe(2);
+      expect(r.stderr).toContain("Kiln guard unreachable");
+      expect(r.stderr).toContain("not the guard's JSON");
+    } finally {
+      page.close();
+    }
+  });
+
+  it("says the run token was refused when the guard answers 401", async () => {
+    const guard = createServer((_req, res) => {
+      res.statusCode = 401;
+      res.end(JSON.stringify({ error: "a valid run token is required" }));
+    });
+    const port = await listen(guard);
+    try {
+      const r = await runHook(await hookFor(`http://127.0.0.1:${port}/api/v1/guard`), {});
+      expect(r.status).toBe(2);
+      expect(r.stderr).toContain("guard answered 401");
+      expect(r.stderr).toContain("run token");
+    } finally {
+      guard.close();
+    }
+  });
+
+  it("names a refused connection", async () => {
+    const closed = createServer();
+    const port = await listen(closed);
+    closed.close();
+    const r = await runHook(await hookFor(`http://127.0.0.1:${port}/api/v1/guard`), {});
+    expect(r.status).toBe(2);
+    expect(r.stderr).toContain("ECONNREFUSED");
   });
 });
 

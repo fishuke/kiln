@@ -1652,6 +1652,7 @@ export class Workflow {
     const text = [
       `Your change touches what people see (${visible.slice(0, 5).join(", ")}) but no video of it working was saved.`,
       "Record a short video of it now, as described in <visual_proof>: open the page or start the app, do what a user does, and end on the result. Save it in .kiln/artifacts/ and do not commit it.",
+      "Also save two screenshots of the same view in .kiln/artifacts/: before-<what>.png of the page as it was before your change (check the base branch out into a temporary folder with `git worktree add` and open the page from there) and after-<what>.png with your change.",
       "Change code only if the video shows it does not work. End your turn with one line saying what the video shows.",
     ].join(" ");
     wi.session = { ...wi.session, videoAsked: true, pending: [...wi.session.pending, { by: "kiln", text }] };

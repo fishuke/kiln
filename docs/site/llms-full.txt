@@ -1488,7 +1488,7 @@ A gate can be approved or rejected from the [inbox](../management/inbox.md), a r
 
 When a gate expires with `park`, it closes as `expired` and the item moves to `blocked`. A message on a blocked item with nothing left open (for example, a follow-up after its question expired) resumes it at the stage that stopped. The task page also shows why it stopped, with a **Retry** button that restarts it there without a message.
 
-Runs live in the API process, so a restart (for example a deploy) cuts off whatever was running. On startup Kiln stops those runs as `blocked`, closes the command questions they were waiting on, and moves their tasks to `blocked` with the reason "Kiln restarted while this task was working". Retry, or a message, continues the task; a follow-up continues the run.
+Runs live in the API process, so a restart (for example a deploy) cuts off whatever was running. On startup Kiln stops those runs as `blocked` and closes the command questions they were waiting on. Their tasks pick up again by themselves at the stage that was cut off. A session's turn, and a task whose stage restarts kept cutting off (`KILN_RESTART_RESUMES`, see [Tasks and runs](../developer-tools/tasks-and-runs.md)), stop as `blocked` with the reason "Kiln restarted while this task was working"; Retry, or a message, continues them. A follow-up continues a cut-off run.
 
 A person who cancels, interrupts or pauses a stage's run stops the task too: it moves to `blocked` with the reason "<agent> was stopped (cancelled) in <stage>", and Kiln does not count it as the agent failing, start the agent again or open a question gate. Retry, or a message, continues it. Cancelling the task itself stops its runs and cancels it without opening a gate. A cancel also works while a run waits to retry after a platform error: the run ends as cancelled without another attempt.
 
@@ -2572,7 +2572,7 @@ Source: https://github.com/fishuke/kiln/blob/main/docs/site/developer-tools/task
 
 A **task** is a work item seen through the API: one request with its conversation, runs and outputs. A **run** is one agent execution. The foreman path starts several runs per task; agents can start subagents, so runs form a tree whose first run is the task's root. When a stage finishes, the foreman adds a short update to the conversation, for example "Implement done. Next: Verify." When a run ends on a temporary platform error (the network or the egress proxy away during a restart, a provider overloaded), Kiln retries it after 5 s, 20 s and 60 s, and then runs the stage again after 1, 2, 5, 10, 20 and 30 minutes. None of this reaches the conversation or asks anyone; the task stops only when all of it fails.
 
-When Kiln restarts in the middle of a task, the task picks up again by itself at the stage that was cut off, as if someone pressed Retry, and the conversation says so. Runs cut off by the restart end as `interrupted_by_restart`. If restarts cut off the same stage twice in a row, the third time the task stops as blocked instead, in case that stage is what brings Kiln down (`KILN_RESTART_RESUMES` sets how many tries; `0` always stops). A session's turn does not pick up again: send a message to continue it. Tasks waiting for CI carry on as before.
+When Kiln restarts in the middle of a task, the task picks up again by itself at the stage that was cut off, and the conversation says so. Unlike Retry, it keeps its loop counts (verify and review loops, blueprint stage visits). Runs cut off by the restart end as `interrupted_by_restart`. If restarts cut off the same stage twice in a row, the third time the task stops as blocked instead, in case that stage is what brings Kiln down (`KILN_RESTART_RESUMES` sets how many tries; `0` always stops). With an agent foreman, the count covers its work until one of its runs finishes or a person moves the task on. A finished stage, Retry, or a message that sends the task back to work starts the count afresh. A stage waiting to retry after a temporary error has not ended, so a restart during that wait counts toward the limit too. All tasks a restart cut off pick up at once; `KILN_MAX_CONCURRENT_RUNS` queues their runs. A session's turn does not pick up again: send a message to continue it. Tasks waiting for CI carry on as before.
 
 ## Dispatching work
 
@@ -3788,7 +3788,7 @@ These variables on the API limit runs in sandboxes on this server. Runs on [self
 | `KILN_MAX_CONCURRENT_RUNS` | No limit | How many runs go at once. More runs wait as `queued` and start in order when a run ends. A queued run can be cancelled. |
 | `KILN_RUN_STALL_MINUTES` | `30` | Kiln stops a run when its agent sends no messages, tool calls or other events for this many minutes. |
 | `KILN_MAX_RUN_MINUTES` | `240` | Kiln stops a run after this many minutes. |
-| `KILN_RESTART_RESUMES` | `2` | After a restart, a task that was working picks up again at the stage that was cut off. When restarts cut off the same stage more times in a row than this, the task stops as blocked instead. `0` always stops. |
+| `KILN_RESTART_RESUMES` | `2` | After a restart, a task that was working picks up again at the stage that was cut off. When restarts cut off the same stage more times in a row than this, the task stops as blocked instead. `0` always stops. Retry starts the count afresh. Any value that is not a whole number from 0 stops the API at startup. |
 
 A run stopped for time ends as `error` with `infrastructure_timeout`, and is not tried again automatically. When the agent does not end within 60 seconds of the stop, Kiln removes its sandbox. The `/metrics` endpoint includes `kiln_runs_queued`.
 
@@ -5266,7 +5266,7 @@ Kiln writes an entry with the time, the actor, the action and the target for:
 | Area | Actions |
 | --- | --- |
 | Definitions | `definition.applied` (with SHA, diff and canary share), `definition.rejected` (with errors), `canary.promoted`, `canary.rolled_back` |
-| Work items | `work_item.created`, `work_item.cancelled`, `notify.failed` (posting back to a thread or issue, or a notification to a person), `transcript.failed` |
+| Work items | `work_item.created`, `work_item.cancelled`, `work_item.resumed_after_restart` (a task picked up again after a restart, with the stage and how many restarts in a row), `notify.failed` (posting back to a thread or issue, or a notification to a person), `transcript.failed` |
 | Gates | `gate.approve`, `gate.reject`, `gate.answer`, with the surface used |
 | Runs | `run.steered` (with the message), `run.cancelled`, `run.paused`, `run.resumed` |
 | Self-improvement | `proposal.opened`, `proposal.approved`, `proposal.force_approved`, `proposal.rejected`, `proposal.empty`, `proposal.invalid` |

@@ -85,6 +85,27 @@ describe("session work items (ADR-021)", () => {
     expect(kiln.gates.list({ workItemId: wi.id, state: "open" })).toEqual([]);
   });
 
+  it("stops with the reason, not ready for review, when the first turn fails and there is nothing to review", async () => {
+    // Given a session whose agent cannot work (bad model credentials, for one)
+    const { kiln, harness, start, say } = sessionKiln(async (ctx) =>
+      ctx.opts.prompt.includes("try again") ? edit(ctx) : { outcome: "failed", summary: "AWS authentication failed" },
+    );
+    // When its first turn fails without a commit
+    const wi = await start();
+    const done = await waitFor(kiln, wi.id, ["handed_off", "blocked"]);
+    // Then the task is stopped and says why, and has no pull request
+    expect(done.state).toBe("blocked");
+    expect(done.blockedReason).toContain("AWS authentication failed");
+    expect(done.pr).toBeUndefined();
+    // And a retry works on the request again; once the agent can work, a message gets the pull request
+    await kiln.workflow.retry(wi.id, "a@acme.test");
+    expect((await waitFor(kiln, wi.id, ["handed_off", "blocked"])).state).toBe("blocked");
+    expect(harness.started).toHaveLength(2);
+    await say("try again");
+    await waitFor(kiln, wi.id, ["handed_off"]);
+    expect(kiln.workflow.get(wi.id)!.pr).toBeDefined();
+  });
+
   it("starts the next turn from a reply, in the same sandbox, resuming Claude's session", async () => {
     const { kiln, harness, start, say } = sessionKiln(edit);
     const wi = await start();

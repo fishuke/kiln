@@ -1613,6 +1613,14 @@ export class Workflow {
     await this.k.notify(wi, answer);
     const now = this.get(wi.id)!;
     if (now.state !== "building") return "done";
+    // A turn that failed and left nothing to review is not ready for review: the task stops and says why.
+    // The turn's request goes back in the queue, so a retry works on it again and a message adds to it.
+    if (!stopped && run.status !== "succeeded" && !now.pr && !now.session?.pending.length) {
+      now.session = { ...now.session!, turns: s.turns, pending: s.pending };
+      this.save(now);
+      this.park(now.id, `${agent} could not finish: ${run.summary || run.error?.message || run.status}. Send a message or retry to try again.`);
+      return "done";
+    }
     this.move(now, "handed_off", stopped ? "turn stopped" : "turn finished");
     return (this.get(wi.id) as Item).session?.pending.length ? "continue" : "done";
   }
@@ -1638,7 +1646,9 @@ export class Workflow {
     const fresh = this.get(id) as Item;
     fresh.session = { ...(fresh.session ?? { turns: 1, pending: [] }), pending: [...(fresh.session?.pending ?? []), { by, text }] };
     this.save(fresh);
-    void this.advance(id);
+    // A session that stopped on a failed turn starts again from the message.
+    if (fresh.state === "blocked") void this.resume(id, `resumed after a message from ${by}`);
+    else void this.advance(id);
   }
 
   /**

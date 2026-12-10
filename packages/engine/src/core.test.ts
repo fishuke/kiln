@@ -1268,7 +1268,7 @@ describe("computer use", () => {
     void kiln.workflow.advance(wi.id);
     await waitFor(kiln, wi.id, ["handed_off"]);
     expect(seen.VERIFY!.servers).toContain("browser");
-    expect(seen.VERIFY!.args).toEqual(expect.arrayContaining(["--headless", "--caps=devtools,vision", "--output-dir", ".kiln/artifacts/browser"]));
+    expect(seen.VERIFY!.args).toEqual(expect.arrayContaining(["--browser", "chromium", "--headless", "--caps=devtools,vision", "--output-dir", ".kiln/artifacts/browser"]));
     expect(seen.VERIFY!.instructions).toContain("browser_start_video");
     expect(seen.REVIEW!.servers).not.toContain("browser");
     const pr = (await forge.listPullRequests({ owner: "acme", name: "web" }, { state: "all" }))[0]!;

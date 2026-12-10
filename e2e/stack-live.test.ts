@@ -99,6 +99,10 @@ describe.skipIf(!live)("live stack: a Simple factory on the real API with Docker
       expect(pull, why).toBeDefined();
       expect(pull!.head).toMatch(/^kiln\//);
       expect(pull!.state).toBe("open");
+      // And the agent could run shell commands: the command guard answered from inside the sandbox
+      const said = await stack.transcript(task.runs[0]!.id);
+      expect(said).not.toMatch(/guard unreachable|No answer from the Kiln guard/i);
+      expect(said, "the agent ran the tests").toMatch(/node --test|npm (run )?test/);
       // And the branch carries the fix and a test for it, and the tests pass
       const dir = stack.checkout(pull!.head, "bug");
       expect(readFileSync(join(dir, "src/cart.js"), "utf8")).not.toMatch(/let i = 1/);

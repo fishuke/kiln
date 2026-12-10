@@ -128,7 +128,7 @@ describe.skipIf(!live)("live stack: a Simple factory on the real API with Docker
       expect(readFileSync(join(dir, "index.html"), "utf8")).toMatch(/count \+= 1|count\+\+|\+\+count/);
       // And a run saved a video of the page working, which the pull request links and Kiln serves
       const artifacts = task.runs.flatMap((r) => r.artifacts ?? []);
-      const videos = artifacts.filter((a) => a.kind === "video");
+      const videos = artifacts.filter((a): a is typeof a & { key: string } => a.kind === "video" && Boolean(a.key));
       expect.soft(videos.length, `no video artifact\n${why}`).toBeGreaterThan(0);
       expect.soft(pull!.body, "the pull request has an Evidence section").toMatch(/## Evidence/);
       for (const v of videos) {
@@ -138,7 +138,7 @@ describe.skipIf(!live)("live stack: a Simple factory on the real API with Docker
         expect.soft(served.bytes, `${v.key} is not empty`).toBeGreaterThan(1000);
       }
       // And screenshots of the page before and after the fix, which the review page pairs by name
-      const images = artifacts.filter((a) => a.kind === "image").map((a) => a.key.split("/").pop()!.toLowerCase());
+      const images = artifacts.filter((a) => a.kind === "image").map((a) => (a.key ?? "").split("/").pop()!.toLowerCase());
       expect
         .soft(
           images.some((n) => n.includes("before")),

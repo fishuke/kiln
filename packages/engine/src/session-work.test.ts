@@ -122,6 +122,27 @@ describe("session work items (ADR-021)", () => {
     expect(harness.started).toHaveLength(1);
   });
 
+  it("starts the next turn with the answer when the run that asked has stopped waiting", async () => {
+    const giveUp = new AbortController();
+    const { kiln, harness, start } = sessionKiln(async (ctx) => {
+      if (ctx.opts.resume) return { summary: `Continued with: ${ctx.opts.prompt}` };
+      ctx.emit({ type: "session", id: "claude-1" });
+      const answer = await ctx.opts.onQuestion!({ questions: [{ question: "Which part?", options: [{ label: "You pick" }, { label: "I'll name it" }] }] }, giveUp.signal);
+      return { summary: JSON.stringify(answer) };
+    });
+    const wi = await start("refactor a small part of the code");
+    for (let i = 0; i < 200 && !kiln.gates.list({ workItemId: wi.id, state: "open" }).length; i++) await new Promise((r) => setTimeout(r, 10));
+    // The run stops waiting (the watchdog or a stop), and its turn ends; the question is still open.
+    giveUp.abort();
+    await waitFor(kiln, wi.id, ["handed_off"]);
+    const gate = kiln.gates.list({ workItemId: wi.id, state: "open" })[0]!;
+    await kiln.gates.decide(gate.id, { decision: "answer", answer: "You pick", by: "linear", via: "web" });
+    for (let i = 0; i < 200 && harness.started.length < 2; i++) await new Promise((r) => setTimeout(r, 10));
+    await waitFor(kiln, wi.id, ["handed_off"]);
+    expect(harness.started).toHaveLength(2);
+    expect(harness.started[1]!.prompt).toContain('Answer to your question "Which part?": You pick');
+  });
+
   it("stops the running turn on stop", async () => {
     const { kiln, linear, start, say } = sessionKiln(async (ctx) => {
       await ctx.nextSteer(5000);

@@ -1618,7 +1618,7 @@ export class Workflow {
   }
 
   /** A person's message in a session: fed into the running turn, or the next turn's request. */
-  async sessionMessage(id: string, by: string, text: string, via = "web") {
+  async sessionMessage(id: string, by: string, text: string, via = "web", opts: { notTo?: string } = {}) {
     const wi = this.get(id) as Item | undefined;
     if (!wi || !this.isSession(wi) || !isActive(wi.state)) return;
     this.addMessage(id, by, text);
@@ -1626,7 +1626,8 @@ export class Workflow {
       this.k.audit(by, "work_item.followup_declined", id, { via });
       return;
     }
-    const live = this.k.runs.list({ workItemId: id }).find((r) => this.k.runs.isActive(r.id) && r.status === "running");
+    // `notTo`: a run that is ending (it stopped waiting for an answer) would drop the message.
+    const live = this.k.runs.list({ workItemId: id }).find((r) => r.id !== opts.notTo && this.k.runs.isActive(r.id) && r.status === "running");
     if (live) {
       try {
         await this.k.runs.steer(live.id, text, by);
@@ -1706,8 +1707,13 @@ export class Workflow {
   async onGateDecided(gate: Gate) {
     const wi = this.get(gate.workItemId);
     if (!wi || !isActive(wi.state)) return;
-    // A session's question is answered to the run that asked it, which is waiting for it.
-    if (this.isSession(wi) && gate.kind === "question") return;
+    // A session's question is answered to the run that asked it while that run waits for it. Once it no longer
+    // waits (stopped, ended, or Kiln restarted), the answer goes to the session as a message and starts its next turn.
+    if (this.isSession(wi) && gate.kind === "question") {
+      if (gate.state === "answered" && gate.answer && !this.k.runs.awaitsAnswer(gate.id))
+        await this.sessionMessage(wi.id, gate.decidedBy ?? "a person", `Answer to your question "${gate.title}": ${gate.answer}`, gate.decidedVia ?? "web", { notTo: gate.runId });
+      return;
+    }
     // The person picked the change set's repositories (ADR-020).
     if (gate.name === "repositories" && gate.answer) {
       const keys = this.resolved(wi).factory.repositories.map((x) => `${x.owner}/${x.name}`);

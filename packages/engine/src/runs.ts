@@ -262,6 +262,8 @@ export class RunService {
 
   /** Sandboxes kept between a session's turns, by session key (ADR-021). */
   private readonly kept = new Map<string, { sandbox: Sandbox; cwd: string | undefined; timer: ReturnType<typeof setTimeout> }>();
+  /** Question gates an agent in this process is waiting on (askPerson). */
+  private readonly asking = new Set<string>();
   /** Runs that are a session's turn: their sandbox is kept, not destroyed. */
   private readonly sessionTurns = new Map<string, { key: string; cwd: string | undefined }>();
   constructor(private readonly k: Kiln) {}
@@ -977,7 +979,7 @@ export class RunService {
       ...(kept && input.session?.resume ? { resume: input.session.resume } : {}),
       ...(agent.harness.reasoningLevel ? { effort: agent.harness.reasoningLevel } : {}),
       ...(agent.harness.fallbackModel ? { fallbackModel: agent.harness.fallbackModel } : {}),
-      ...(input.ask ? { onQuestion: (q: AgentQuestionInput, signal: AbortSignal) => this.askPerson(run, q, signal) } : {}),
+      ...(input.ask ? { onQuestion: (q: AgentQuestionInput, signal: AbortSignal) => this.askPerson(run, q, signal, limiter) } : {}),
     });
     // A limit was reached while the sandbox was being prepared.
     if (limiter.stopped) {
@@ -1538,7 +1540,7 @@ export class RunService {
   }
 
   /** The agent's question to the work item's requester, as a question gate; the run waits for the answer. */
-  private async askPerson(run: Run, input: AgentQuestionInput, signal: AbortSignal): Promise<AgentQuestionAnswer> {
+  private async askPerson(run: Run, input: AgentQuestionInput, signal: AbortSignal, limiter?: RunLimiter): Promise<AgentQuestionAnswer> {
     if (input.questions.length !== 1) return { denied: "Ask one question at a time." };
     const wi = run.workItemId ? this.k.workflow.get(run.workItemId) : undefined;
     if (!wi) return { denied: "There is nobody to ask in this run. Decide yourself and say what you assumed." };
@@ -1553,13 +1555,24 @@ export class RunService {
       questions: [{ id: "q1", question: q.question, type: q.multiSelect ? "multi_select" : "single_select", options: q.options.map((o) => o.label) }],
     });
     this.record(run, "question", q.question);
+    // Waiting on a person is not a stall: the watchdog and the max duration leave the run alone meanwhile.
+    const resumed = limiter?.wait();
+    this.asking.add(gate.id);
     const decided = await new Promise<Gate | undefined>((resolve) => {
       signal.addEventListener("abort", () => resolve(undefined), { once: true });
       void this.k.gates.wait(gate.id, QUESTION_WAIT_MS).then(resolve);
+    }).finally(() => {
+      this.asking.delete(gate.id);
+      resumed?.();
     });
     if (!decided || decided.state === "open") return { denied: "Nobody answered the question. Decide yourself and say what you assumed." };
     if (decided.state === "rejected") return { denied: `${decided.decidedBy ?? "The person"} declined to answer${decided.answer ? `: ${decided.answer}` : "."}` };
     return { answers: { [q.question]: decided.answer ?? "" } };
+  }
+
+  /** Whether a live run is waiting for this question gate's answer; once it is not, the answer has to reach the agent another way. */
+  awaitsAnswer(gateId: string): boolean {
+    return this.asking.has(gateId);
   }
 
   async steer(runId: string, text: string, by: string) {

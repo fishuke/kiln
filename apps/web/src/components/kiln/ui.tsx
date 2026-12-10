@@ -2,6 +2,7 @@ import Link from "next/link";
 import { ChevronRight } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { stateLabel, stateTone } from "@/lib/format";
+import type { PrsLike } from "@/lib/run-tree";
 import { cn } from "@/lib/utils";
 
 export function PageHeader({ crumbs, actions }: { crumbs: { label: string; href?: string }[]; actions?: React.ReactNode }) {
@@ -45,8 +46,8 @@ export function Section({ title, description, action, children }: { title: strin
   );
 }
 
-export function StateBadge({ state }: { state: string }) {
-  return <span className={cn("inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium whitespace-nowrap", stateTone(state))}>{stateLabel(state)}</span>;
+export function StateBadge({ state, prs }: { state: string; prs?: PrsLike }) {
+  return <span className={cn("inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium whitespace-nowrap", stateTone(state))}>{stateLabel(state, prs)}</span>;
 }
 
 export function Stat({ label, value, hint }: { label: string; value: React.ReactNode; hint?: React.ReactNode }) {

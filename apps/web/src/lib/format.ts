@@ -1,3 +1,5 @@
+import { openPrs, type PrsLike } from "./run-tree";
+
 export function timeAgo(iso: string | undefined, now = Date.now()): string {
   if (!iso) return "—";
   const s = Math.max(0, Math.round((now - new Date(iso).getTime()) / 1000));
@@ -45,14 +47,16 @@ const LABELS: Record<string, string> = {
   building: "Building",
   reviewing: "Reviewing",
   awaiting_preview: "Preview",
-  handed_off: "Ready to merge",
-  complete: "Complete",
-  blocked: "Blocked",
+  handed_off: "To merge",
+  complete: "Done",
+  blocked: "Needs you",
   cancelled: "Cancelled",
   failed: "Failed",
 };
 
-export function stateLabel(state: string): string {
+/** A state's label. Handed off is "To merge" only while a pull request is open; without one the work was answered. */
+export function stateLabel(state: string, wi?: PrsLike): string {
+  if (state === "handed_off" && !openPrs(wi).length) return "Answered";
   return LABELS[state] ?? state;
 }
 

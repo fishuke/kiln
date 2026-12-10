@@ -110,7 +110,7 @@ export function normalizeGitHubEvents(eventName: string, payload: Payload, deliv
     case "pull_request_review": {
       if (payload.action !== "submitted") break;
       const text = payload.review?.body as string | undefined;
-      out.push(ev("pull_request_review_submitted", { ...prExtra, state: payload.review?.state, review_state: String(payload.review?.state ?? "").toLowerCase(), text, mentioned: mentionsIn(text) }));
+      out.push(ev("pull_request_review_submitted", { ...prExtra, review_id: reviewIdOf(payload.review?.id), state: payload.review?.state, review_state: String(payload.review?.state ?? "").toLowerCase(), text, mentioned: mentionsIn(text) }));
       break;
     }
     case "check_suite": {
@@ -536,4 +536,9 @@ export class FakeGitHubManifests implements GitHubManifestClient {
     if (code === "expired") throw new Error("GitHub did not return the app; the code may have expired (it is valid for an hour)");
     return this.next;
   }
+}
+
+/** The forge's review id, when the payload carries a whole positive number (this package has no zod; the payload is otherwise untyped). */
+function reviewIdOf(id: unknown): number | undefined {
+  return typeof id === "number" && Number.isSafeInteger(id) && id > 0 ? id : undefined;
 }

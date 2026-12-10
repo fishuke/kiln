@@ -19,7 +19,7 @@ Each work item records the definition SHA it runs under. During a [canary](../me
 
 A factory is simple or advanced, set by `flow` in `factory.yaml`. New factories are simple unless you pick Advanced when you create one. A factory without `flow` is advanced.
 
-- **Simple** (`flow: simple`). Every request, from any source, is one agent's session: the `IMPLEMENT` agent works on it at once in a sandbox that stays between replies, pushes its branch and keeps a draft pull request up to date after each turn. A reply starts the next turn with the agent's memory. There is no foreman routing, triage, spec, review or approval stop. A member or admin of the factory reviews and merges the pull request. Sessions are described in [ADR-021](https://github.com/fishuke/kiln/blob/main/docs/adr/0021-linear-session-runner.md).
+- **Simple** (`flow: simple`). Every request, from any source, is one agent's session: the `IMPLEMENT` agent works on it at once in a sandbox that stays between replies, pushes its branch and keeps a draft pull request up to date after each turn. A follow-up on the run page or a subagent that pushes the branch later opens the pull request too, and the run page lists it under Artifacts. If opening it fails, the task says why and Kiln tries again after 1, 5 and 15 minutes; then it stops and says so, and the next push or message tries again. A reply starts the next turn with the agent's memory. There is no foreman routing, triage, spec, review or approval stop. A member or admin of the factory reviews and merges the pull request. Sessions are described in [ADR-021](https://github.com/fishuke/kiln/blob/main/docs/adr/0021-linear-session-runner.md). After a turn, Kiln keeps watching the session's open pull requests about once a minute. When CI fails on the pull request's latest commit (a check run or a commit status, such as Jenkins; a cancelled check does not count), the same session gets the failing checks and its agent fixes them, at most three times per pull request; then you are told that CI still fails. The same goes for merge conflicts with the base branch, and for a branch that is behind a base that must be up to date before it can merge: you see a short warning on the task, and the agent merges the base in (never a rebase or force push). After the pull request merges, Kiln watches the checks on the merge commit for up to 45 minutes; if they fail, a new session starts to fix the base branch and you get the link. Every session's agent also has built-in workflow skills (implementation, debug, investigate, verify-and-ship); a factory skill with the same name replaces one.
 - **Advanced** (`flow: advanced`). The foreman's path below, or a [pipeline](../configuration/pipelines-and-gates.md), with its stages and gates.
 
 Kiln has no approver roles in either flow. Any member or admin of the factory can approve a gate or merge the pull request.
@@ -71,6 +71,24 @@ Three more states sit beside the main path:
 
 Every transition emits a `work_item.stage_changed` event with `from`, `to` and a reason.
 
+## Statuses in the web app
+
+The Runs list, the task page and the state pills show each task with one status:
+
+| Status | States | Meaning |
+| --- | --- | --- |
+| Running | received, triaging, planning, building, reviewing | The agents are working. |
+| Needs you | awaiting_spec, awaiting_preview, blocked | A gate waits for a person, or the task is parked. The reason shows next to the status. |
+| To merge | handed_off, with an open pull request | The agents are done. A person reviews and merges the pull request. |
+| Answered | handed_off, with no open pull request | The agent answered or checked something without changing code, or a session waits for its next message. A reply continues it. **Mark done** in the task menu completes it; like confirming a merge, it needs the `decide:merge` permission. |
+| Done | complete | Merged, or confirmed by a person. |
+| Cancelled | cancelled | A person cancelled it, or it was folded into another task. |
+| Failed | failed | The work cannot continue. |
+
+A session task shows its agent in the header, not the foreman: no foreman runs in a session. Stop is offered while work runs. A task that waits for a person is marked done, or cancelled, from the task menu.
+
+In a session, a message from any channel (the web, Slack, Linear, a review in Kiln or on the pull request) starts the next turn, from anyone the factory's [follow-up permission](../developer-tools/tasks-and-runs.md#talking-to-a-run) allows; a review on Kiln's review page (which needs `decide:merge`) always does. A session that Kiln parked, for example after a restart, continues on a message or on **Retry**.
+
 ## Where people decide
 
 The factory pauses at gates. Each gate appears in the [inbox](../management/inbox.md) and in the source thread.
@@ -89,6 +107,8 @@ Rejecting a spec sends the item back to the spec stage with your feedback. Rejec
 The factory never merges. A run token can push only `kiln/*` branches and cannot approve or merge. Your branch protection and reviewers do the rest. When the pull request merges, GitHub's `pull_request` webhook completes the work item. **Approve** on the merge gate instead marks it complete by human confirmation. **Request changes** on the merge gate, or a follow-up message while the work waits for its merge, sends your note to the agents: the work goes back to the build stage and returns with an updated pull request and a new merge gate. A linked Linear or Jira issue moves to its done state.
 
 New review comments on a handed-off pull request (any review that is not an approval) send the item back to build with the comments as findings.
+
+A pull request closed without merging leaves nothing to merge, so the item moves to `blocked` with the reason once no stage is running. Reopening the pull request puts the item back to waiting for its merge, with the merge gate the close expired. With [GitHub polling](../integrations/github.md) instead of webhooks, the next poll that sees the pull request open again does the same. An item already blocked for another reason keeps that reason. Otherwise cancel the item: work it does after a message would park again, since its pull request stays closed. A change set merged in part stays **To merge** until its last pull request merges.
 
 ## Related pages
 

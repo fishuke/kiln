@@ -82,6 +82,12 @@ describe("github", () => {
     const [rr] = normalizeGitHubEvents("pull_request", { action: "review_requested", repository: { full_name: "acme/web" }, pull_request: { number: 2, base: { ref: "main" }, head: { ref: "f" } }, requested_team: { slug: "core" } });
     expect(rr).toMatchObject({ event: "pull_request_review_requested", data: { reviewer_teams: ["core"], base: "main" } });
   });
+  it("carries a review's id only when it is a number (#56)", () => {
+    const review = (id: unknown) => normalizeGitHubEvents("pull_request_review", { action: "submitted", repository: { full_name: "acme/web" }, pull_request: { number: 2 }, review: { id, state: "commented", body: "ok" } })[0]!.data.review_id;
+    expect(review(42)).toBe(42);
+    expect(review("42; drop")).toBeUndefined();
+    expect(review(undefined)).toBeUndefined();
+  });
   it("signs an app JWT and caches installation tokens", async () => {
     const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
     const pem = privateKey.export({ type: "pkcs1", format: "pem" }).toString();

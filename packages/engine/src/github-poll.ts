@@ -139,8 +139,12 @@ export class GitHubPoller {
           count += await this.emit("pull_request", { action: "opened", repository: { full_name: key }, pull_request: pr, sender: pr.user }, `poll:gh:pr_opened:${pr.number}`);
         }
         if (pr.state === "closed" && String(pr.closed_at ?? pr.merged_at ?? "") > (cursor.pulls ?? floor)) {
-          count += await this.emit("pull_request", { action: "closed", repository: { full_name: key }, pull_request: pr, sender: pr.merged_by ?? pr.user }, `poll:gh:pr_${pr.merged_at ? "merged" : "closed"}:${pr.number}`);
+          // The close time keeps a close after a reopen from counting as a redelivery.
+          count += await this.emit("pull_request", { action: "closed", repository: { full_name: key }, pull_request: pr, sender: pr.merged_by ?? pr.user }, pr.merged_at ? `poll:gh:pr_merged:${pr.number}` : `poll:gh:pr_closed:${pr.number}:${String(pr.closed_at ?? "")}`);
         }
+        // Polling cannot tell a reopen from any other update, so it is not sent as an event; a task that Kiln parked for
+        // this pull request's close goes back to waiting for its merge.
+        if (pr.state === "open") await this.k.workflow.onPullRequestReopened(key, Number(pr.number));
         // Reviews have no "since" list endpoint, so fetch them per changed pull request.
         for (const review of await this.api.reviewsFor(repo, pr.number)) {
           next.reviews = high(next.reviews, [review], "submitted_at");

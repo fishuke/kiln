@@ -1,4 +1,5 @@
-import { planView, type PlanLike, type TaskLike } from "./run-plan";
+import { z } from "zod";
+import { parsePlan, planView, type PlanLike, type TaskLike } from "./run-plan";
 
 /**
  * The Runs list model. A work item is the root foreman run; the agent runs it started are its
@@ -7,10 +8,36 @@ import { planView, type PlanLike, type TaskLike } from "./run-plan";
  * Pure functions only: the page and the tests share them.
  */
 
-/** `awaiting_merge` is a task handed off with a pull request: the agents are done, a person still has to merge. */
-export type RunStatus = "running" | "awaiting_merge" | "complete" | "failed" | "blocked" | "cancelled";
-export const RUN_STATUSES: RunStatus[] = ["running", "awaiting_merge", "complete", "failed", "blocked", "cancelled"];
-export const STATUS_LABEL: Record<RunStatus, string> = { running: "Running", awaiting_merge: "Awaiting merge", complete: "Complete", failed: "Failed", blocked: "Blocked", cancelled: "Cancelled" };
+/**
+ * `awaiting_merge`: handed off with an open pull request; the agents are done and a person still has to merge.
+ * `answered`: handed off with nothing to merge (a question answered, a session waiting for its next message); a reply
+ * continues it, and a person marks it done.
+ */
+export type RunStatus = "running" | "awaiting_merge" | "answered" | "complete" | "failed" | "blocked" | "cancelled";
+export const RUN_STATUSES: RunStatus[] = ["running", "awaiting_merge", "answered", "blocked", "failed", "complete", "cancelled"];
+/** The one label of each status, wherever it shows. */
+export const STATUS_LABEL: Record<RunStatus, string> = { running: "Running", awaiting_merge: "To merge", answered: "Answered", complete: "Done", failed: "Failed", blocked: "Needs you", cancelled: "Cancelled" };
+
+/** A work item's pull request as the web sees it. */
+export type PrLike = { repo: string; number: number; url: string; mergedAt?: string; closedAt?: string };
+
+/** A task's pull requests: every one of its change set, else its one pull request. */
+export type PrsLike = { pr?: PrLike; prs?: PrLike[] };
+
+const PrSchema = z.object({ repo: z.string(), number: z.number(), url: z.string(), mergedAt: z.string().optional(), closedAt: z.string().optional() }).loose();
+
+/** A task's pull requests from the API, checked: a malformed entry is left out. */
+export function parsePrs(wi: unknown): PrsLike {
+  const w = (wi ?? {}) as { pr?: unknown; prs?: unknown };
+  const pr = PrSchema.safeParse(w.pr);
+  const prs = Array.isArray(w.prs) ? w.prs.flatMap((p) => { const r = PrSchema.safeParse(p); return r.success ? [r.data] : []; }) : [];
+  return { ...(pr.success ? { pr: pr.data } : {}), ...(prs.length ? { prs } : {}) };
+}
+
+/** The task's pull requests still open: what is left to merge. A change set merged in part still has some. */
+export function openPrs(wi: PrsLike | undefined): PrLike[] {
+  return (wi?.prs?.length ? wi.prs : wi?.pr ? [wi.pr] : []).filter((p) => !p.mergedAt && !p.closedAt);
+}
 
 export type ArtifactLike = { kind: string; name: string; url: string; key?: string; contentType?: string };
 
@@ -21,7 +48,8 @@ export type WorkItemLike = {
   state: string;
   source: { provider: string; url?: string };
   requester: string;
-  pr?: { repo: string; number: number; url: string };
+  pr?: PrLike;
+  prs?: PrLike[];
   previewUrl?: string;
   costUsd: number;
   createdAt: string;
@@ -88,13 +116,52 @@ export function canCancel(row: Pick<RunRow, "status">): boolean {
 const RUNNING_STATES = ["received", "triaging", "planning", "building", "reviewing"];
 const WAITING_STATES = ["awaiting_spec", "awaiting_preview", "blocked"];
 
-export function workItemStatus(state: string): RunStatus {
+/** A task's status: handed off means "to merge" only while a pull request of it is open. */
+export function workItemStatus(state: string, wi?: PrsLike): RunStatus {
   if (RUNNING_STATES.includes(state)) return "running";
   if (WAITING_STATES.includes(state)) return "blocked";
-  if (state === "handed_off") return "awaiting_merge";
+  if (state === "handed_off") return openPrs(wi).length ? "awaiting_merge" : "answered";
   if (state === "failed") return "failed";
   if (state === "cancelled") return "cancelled";
   return "complete";
+}
+
+/** Why a task waits, next to its status. */
+export function workItemStatusNote(wi: Pick<WorkItemLike, "state" | "blockedReason" | "pr" | "prs">): string | undefined {
+  if (wi.blockedReason && wi.state === "blocked") return wi.blockedReason;
+  if (wi.state !== "handed_off") return undefined;
+  const open = openPrs(wi);
+  if (open.length) return `Waiting for ${open.map((p) => `${p.repo}#${p.number}`).join(", ")} to merge`;
+  return "Reply to continue, or mark it done";
+}
+
+/**
+ * What a person can do from the task menu while it waits for them: confirm the merge landed or mark it done (both need
+ * decide:merge on the factory, `canDecideMerge`), or cancel.
+ */
+export function waitingActions(wi: { state: string } & PrsLike, canDecideMerge = true): ("confirm_landed" | "mark_done" | "cancel")[] {
+  if (wi.state !== "handed_off") return [];
+  return [...(canDecideMerge ? [openPrs(wi).length ? ("confirm_landed" as const) : ("mark_done" as const)] : []), "cancel"];
+}
+
+/**
+ * Whether you may confirm a task done (decide:merge): a team owner or admin, any factory role (User, Editor and Admin all
+ * hold it), or a token grant for this factory. Unknown (no /me) counts as yes: the API still checks.
+ */
+export function canDecideMerge(me: { role?: string; factoryRoles?: Record<string, string>; grants?: { scope: string; factory: string }[] } | undefined, factory: string): boolean {
+  if (!me) return true;
+  if (me.role === "owner" || me.role === "admin" || me.factoryRoles?.[factory]) return true;
+  return Boolean(me.grants?.some((g) => (g.scope === "decide:merge" || g.scope === "admin") && (g.factory === factory || g.factory === "*")));
+}
+
+/** Stop is for work in flight: a task running, or parked at a stage; one waiting for a person is marked done or cancelled instead. */
+export function canStopTask(status: RunStatus, hasLiveRun: boolean): boolean {
+  return status === "running" || status === "blocked" || hasLiveRun;
+}
+
+/** Who works a task: a session's own agent (no foreman runs in one), otherwise the foreman. */
+export function workItemAgent(wi: { plan?: PlanLike }): string {
+  return wi.plan?.mode === "session" ? (wi.plan.stages[0]?.agent ?? "foreman") : "foreman";
 }
 
 export function runStatus(status: string): RunStatus {
@@ -260,7 +327,9 @@ export function buildRunRows(workItems: WorkItemLike[], runs: RunLike[]): RunRow
   const rows: RunRow[] = workItems.map((wi) => {
     const own = byWorkItem.get(wi.id) ?? [];
     const children = foldAttempts(own.map((r) => runRow(r, wi, byParent)), own);
-    const plan = planView({ state: wi.state, plan: wi.plan, runs: own, tasks: wi.tasks });
+    const plan = planView({ state: wi.state, plan: parsePlan(wi), runs: own, tasks: wi.tasks });
+    const prs = parsePrs(wi);
+    const note = workItemStatusNote({ state: wi.state, blockedReason: wi.blockedReason, ...prs });
     const media = { images: 0, videos: 0 };
     for (const c of flatten(children)) {
       media.images += c.images;
@@ -270,11 +339,11 @@ export function buildRunRows(workItems: WorkItemLike[], runs: RunLike[]): RunRow
       id: wi.id,
       href: `/runs/${wi.id}`,
       title: wi.title,
-      status: workItemStatus(wi.state),
-      ...(wi.blockedReason ? { statusNote: wi.blockedReason } : wi.state === "handed_off" && wi.pr ? { statusNote: `Waiting for ${wi.pr.repo}#${wi.pr.number} to merge` } : {}),
+      status: workItemStatus(wi.state, prs),
+      ...(note ? { statusNote: note } : {}),
       ...(plan ? { progress: `${plan.current ? `${plan.current} · ` : ""}${plan.done}/${plan.total}` } : {}),
       factory: wi.factory,
-      agent: "foreman",
+      agent: workItemAgent({ plan: parsePlan(wi) }),
       source: wi.source.provider,
       creator: wi.requester,
       createdAt: wi.createdAt,
@@ -373,7 +442,7 @@ export function sortRows(rows: RunRow[], key: SortKey, dir: "asc" | "desc"): Run
 const list = (v: string | null | undefined) => (v ? v.split(",").filter(Boolean) : undefined);
 
 /** Statuses the default view shows: finished work (Complete, Cancelled) is hidden until asked for. */
-export const DEFAULT_STATUSES: RunStatus[] = ["running", "awaiting_merge", "failed", "blocked"];
+export const DEFAULT_STATUSES: RunStatus[] = ["running", "awaiting_merge", "answered", "failed", "blocked"];
 
 /** Reads the Runs filters from the URL. With no parameters at all, "My runs" and the active statuses are on. */
 export function parseRunFilters(sp: URLSearchParams | Record<string, string | string[] | undefined>): RunFilters {

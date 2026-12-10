@@ -182,3 +182,9 @@ export function integrationState(
 export function webhookUrl(publicUrl: string, path: string): string {
   return `${publicUrl.replace(/\/$/, "")}${path}`;
 }
+
+/** The panel to open on arrival: `?open=<id>`, or `?connect=<id>` from the factory wizard's Connect buttons. */
+export function initialPanel(sp: Pick<URLSearchParams, "get">, ids: string[]): string | undefined {
+  const id = sp.get("open") ?? sp.get("connect");
+  return id && ids.includes(id) ? id : undefined;
+}

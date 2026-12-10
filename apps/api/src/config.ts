@@ -179,7 +179,7 @@ export function kilnFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfig 
     runStallMinutes: positiveInt(env.KILN_RUN_STALL_MINUTES),
     maxRunMinutes: positiveInt(env.KILN_MAX_RUN_MINUTES),
     questionWaitMinutes: questionWaitMinutes(env.KILN_QUESTION_WAIT_MINUTES),
-    restartResumes: env.KILN_RESTART_RESUMES && Number.isInteger(Number(env.KILN_RESTART_RESUMES)) && Number(env.KILN_RESTART_RESUMES) >= 0 ? Number(env.KILN_RESTART_RESUMES) : undefined,
+    restartResumes: restartResumes(env.KILN_RESTART_RESUMES),
     ownerEmail: env.KILN_OWNER_EMAIL || undefined,
     serverAdmins: (env.KILN_ADMIN_EMAILS ?? "").split(",").map((e) => e.trim()).filter(Boolean),
     forgeToken: env.GITHUB_TOKEN,
@@ -364,6 +364,14 @@ export function questionWaitMinutes(value: string | undefined): number | undefin
   if (value === undefined || value === "") return undefined;
   const parsed = z.string().regex(/^[1-9]\d*$/).transform(Number).safeParse(value);
   if (!parsed.success) throw new Error(`KILN_QUESTION_WAIT_MINUTES must be a whole number of minutes, 1 or more (got "${value}")`);
+  return parsed.data;
+}
+
+/** KILN_RESTART_RESUMES: a whole number, 0 or more; unset or empty keeps the default. Anything else stops startup. */
+export function restartResumes(value: string | undefined): number | undefined {
+  if (value === undefined || value === "") return undefined;
+  const parsed = z.string().regex(/^\d+$/).transform(Number).safeParse(value);
+  if (!parsed.success) throw new Error(`KILN_RESTART_RESUMES must be a whole number, 0 or more (got "${value}")`);
   return parsed.data;
 }
 

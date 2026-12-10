@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { buildRunRows, canCancel, DEFAULT_STATUSES, runSource, runTitle, filterRows, longDuration, mediaChipLabel, parseRunFilters, presetRange, relativeTime, runFiltersToQuery, shortDuration, sourceLabel, stepCount, workItemStatus, type RunLike, type WorkItemLike } from "./run-tree";
+import { buildRunRows, canCancel, DEFAULT_STATUSES, runSource, runTitle, filterRows, longDuration, mediaChipLabel, parseRunFilters, presetRange, relativeTime, runFiltersToQuery, shortDuration, sourceLabel, STATUS_LABEL, stepCount, parsePrs, waitingActions, canDecideMerge, canStopTask, workItemAgent, workItemStatus, workItemStatusNote, type RunLike, type WorkItemLike } from "./run-tree";
+import { stateLabel } from "./format";
+import { parsePlan } from "./run-plan";
 
 const wi = (id: string, over: Partial<WorkItemLike> = {}): WorkItemLike => ({
   id,
@@ -42,6 +44,73 @@ describe("buildRunRows", () => {
     expect(root!.status).toBe("awaiting_merge");
     expect(root!.statusNote).toBe("Waiting for o/r#7 to merge");
     expect(DEFAULT_STATUSES).toContain("awaiting_merge");
+  });
+
+  it("shows a task handed off without an open pull request as answered, not to merge (#56)", () => {
+    const [answered] = buildRunRows([wi("wi_1", { state: "handed_off" })], []);
+    expect(answered!.status).toBe("answered");
+    expect(STATUS_LABEL[answered!.status]).toBe("Answered");
+    expect(answered!.statusNote).toBe("Reply to continue, or mark it done");
+    expect(DEFAULT_STATUSES).toContain("answered");
+    const [closed] = buildRunRows([wi("wi_2", { state: "handed_off", pr: { repo: "o/r", number: 7, url: "u", closedAt: "2026-12-09T10:00:00Z" } })], []);
+    expect(closed!.status).toBe("answered");
+    expect(STATUS_LABEL.awaiting_merge).toBe("To merge");
+  });
+
+  it("shows a session task as its agent's work, not the foreman's (#56)", () => {
+    const [session] = buildRunRows([wi("wi_1", { plan: { mode: "session", cursor: 0, stages: [{ id: "session", kind: "build", agent: "implement" }] } })], []);
+    expect(session!.agent).toBe("implement");
+    const [pipeline] = buildRunRows([wi("wi_2", {})], []);
+    expect(pipeline!.agent).toBe("foreman");
+    // A session stage without a named agent falls back to the foreman label.
+    expect(workItemAgent({ plan: { mode: "session", cursor: 0, stages: [{ id: "session", kind: "build" }] } })).toBe("foreman");
+    expect(workItemAgent({ plan: { mode: "session", cursor: 0, stages: [] } })).toBe("foreman");
+  });
+
+  it("keeps a change set merged in part to merge, naming what is left (#56)", () => {
+    const merged = { repo: "o/api", number: 1, url: "u1", mergedAt: "2026-12-09T10:00:00Z" };
+    const open = { repo: "o/web", number: 2, url: "u2" };
+    const [row] = buildRunRows([wi("wi_1", { state: "handed_off", pr: merged, prs: [merged, open] })], []);
+    expect(row!.status).toBe("awaiting_merge");
+    expect(row!.statusNote).toBe("Waiting for o/web#2 to merge");
+    expect(waitingActions({ state: "handed_off", pr: merged, prs: [merged, open] })).toEqual(["confirm_landed", "cancel"]);
+    expect(stateLabel("handed_off", { pr: merged, prs: [merged, open] })).toBe("To merge");
+  });
+
+  it("status notes and the waiting task's menu (#56)", () => {
+    expect(workItemStatusNote({ state: "blocked", blockedReason: "o/r#7 was closed without merging." })).toBe("o/r#7 was closed without merging.");
+    expect(workItemStatusNote({ state: "building", blockedReason: "stale" })).toBeUndefined();
+    expect(workItemStatusNote({ state: "handed_off" })).toBe("Reply to continue, or mark it done");
+    expect(waitingActions({ state: "handed_off" })).toEqual(["mark_done", "cancel"]);
+    expect(waitingActions({ state: "handed_off", pr: { repo: "o/r", number: 7, url: "u" } })).toEqual(["confirm_landed", "cancel"]);
+    expect(waitingActions({ state: "building", pr: { repo: "o/r", number: 7, url: "u" } })).toEqual([]);
+  });
+
+  it("offers Mark done only to people who may confirm it, and Stop only while work is in flight (#56)", () => {
+    expect(canDecideMerge(undefined, "web")).toBe(true);
+    expect(canDecideMerge({ role: "member", factoryRoles: { web: "user" }, grants: [] }, "web")).toBe(true);
+    expect(canDecideMerge({ role: "member", factoryRoles: {}, grants: [] }, "web")).toBe(false);
+    expect(canDecideMerge({ grants: [{ scope: "decide:merge", factory: "web" }] }, "web")).toBe(true);
+    expect(canDecideMerge({ role: "admin" }, "web")).toBe(true);
+    expect(waitingActions({ state: "handed_off" }, false)).toEqual(["cancel"]);
+    expect(canStopTask("running", false)).toBe(true);
+    expect(canStopTask("blocked", false)).toBe(true);
+    expect(canStopTask("answered", false)).toBe(false);
+    expect(canStopTask("awaiting_merge", false)).toBe(false);
+    expect(canStopTask("answered", true)).toBe(true);
+  });
+
+  it("reads a task's pull requests from the API with a schema", () => {
+    const merged = { repo: "o/api", number: 1, url: "u1", mergedAt: "2026-12-09T10:00:00Z" };
+    expect(parsePrs({ pr: merged, prs: [merged, { repo: "o/web", number: "2" }] })).toEqual({ pr: merged, prs: [merged] });
+    expect(parsePrs({ pr: { repo: 1 } })).toEqual({});
+    expect(parsePrs(undefined)).toEqual({});
+  });
+
+  it("reads the plan from the API with a schema", () => {
+    expect(parsePlan({ plan: { mode: "session", cursor: 0, stages: [{ id: "s", kind: "build", agent: "implement" }] } })?.stages[0]?.agent).toBe("implement");
+    expect(parsePlan({ plan: { cursor: "x" } })).toBeUndefined();
+    expect(parsePlan({})).toBeUndefined();
   });
 
   it("folds repeated attempts of a step into one row showing the latest", () => {
@@ -143,7 +212,7 @@ describe("URL state", () => {
   });
 
   it("hides completed and cancelled runs by default, but not work waiting for a merge", () => {
-    expect(parseRunFilters(new URLSearchParams("")).status).toEqual(["running", "awaiting_merge", "failed", "blocked"]);
+    expect(parseRunFilters(new URLSearchParams("")).status).toEqual(["running", "awaiting_merge", "answered", "failed", "blocked"]);
     expect(parseRunFilters(new URLSearchParams("all=1")).status).toBeUndefined();
     expect(parseRunFilters(new URLSearchParams("status=complete")).status).toEqual(["complete"]);
   });
@@ -169,7 +238,9 @@ describe("labels", () => {
     expect(sourceLabel("GITHUB_ACTION")).toBe("GitHub Action");
     expect(workItemStatus("awaiting_spec")).toBe("blocked");
     expect(workItemStatus("building")).toBe("running");
-    expect(workItemStatus("handed_off")).toBe("awaiting_merge");
+    expect(workItemStatus("handed_off", { pr: { repo: "o/r", number: 7, url: "u" } })).toBe("awaiting_merge");
+    expect(workItemStatus("handed_off")).toBe("answered");
+    expect(workItemStatus("handed_off", { pr: { ...{ repo: "o/r", number: 7, url: "u" }, mergedAt: "2026-12-09T10:00:00Z" } })).toBe("answered");
     expect(workItemStatus("complete")).toBe("complete");
   });
   it("times", () => {

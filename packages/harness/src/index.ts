@@ -138,10 +138,23 @@ function post(body) {
   const read = (resolve, reject) => (res) => {
     let text = "";
     res.on("data", (d) => (text += d));
-    res.on("end", () => (res.statusCode < 300 ? resolve(JSON.parse(text)) : reject(new Error("guard answered " + res.statusCode))));
+    res.on("error", reject);
+    res.on("end", () => {
+      if (res.statusCode >= 300) return reject(new Error("guard answered " + res.statusCode + (res.statusCode === 401 ? " (the run token was refused: expired, or Kiln restarted with another KILN_SECRET_KEY)" : "")));
+      try {
+        resolve(JSON.parse(text));
+      } catch {
+        reject(new Error("the answer was not the guard's JSON (" + JSON.stringify(text.slice(0, 80)) + "); something else answers at this address"));
+      }
+    });
   };
   return new Promise((resolve, reject) => {
-    if (!proxy) return void fetch(GUARD, { method: "POST", headers, body }).then((r) => r.json()).then(resolve, reject);
+    if (!proxy) {
+      const client = GUARD.protocol === "https:" ? https : http;
+      const req = client.request(GUARD, { method: "POST", headers }, read(resolve, reject));
+      req.on("error", reject);
+      return void req.end(body);
+    }
     const p = new URL(proxy);
     if (GUARD.protocol === "http:") {
       const req = http.request({ agent: direct, host: p.hostname, port: p.port || 80, method: "POST", path: GUARD.href, headers: { ...headers, host: GUARD.host } }, read(resolve, reject));
@@ -151,7 +164,8 @@ function post(body) {
     const target = GUARD.hostname + ":" + (GUARD.port || 443);
     const connect = http.request({ agent: direct, host: p.hostname, port: p.port || 80, method: "CONNECT", path: target, headers: { host: target } });
     connect.on("connect", (res, socket) => {
-      if (res.statusCode !== 200) return reject(new Error("proxy answered " + res.statusCode));
+      socket.on("error", reject);
+      if (res.statusCode !== 200) return reject(new Error("egress proxy answered " + res.statusCode + " to CONNECT " + target));
       const req = https.request(GUARD, { method: "POST", headers, createConnection: () => tls.connect({ socket, servername: GUARD.hostname }) }, read(resolve, reject));
       req.on("error", reject);
       req.end(body);
@@ -161,11 +175,31 @@ function post(body) {
   });
 }
 
+// Why the guard could not answer, in words an agent can pass on: the error code (ECONNREFUSED, ENOTFOUND, a TLS
+// certificate error) and its message.
+function why(err) {
+  const code = err && err.code ? err.code + ": " : "";
+  return code + (err && err.message ? err.message : String(err));
+}
+
+// Claude Code runs the command when a hook crashes (any exit code but 2): every failure must block.
+function unreachable(command, err) {
+  console.error(
+    "Kiln guard unreachable at " + GUARD.href + " (" + why(err) + "), blocking: " + command + "\\n" +
+      "Every shell command is checked by the Kiln guard first, so none can run until the sandbox reaches it. Stop and report this. " +
+      "A Kiln admin fixes it: KILN_SANDBOX_URL must be an address of the Kiln API that sandboxes reach through the egress proxy " +
+      "(for example http://api:4000 in Docker Compose), and the proxy must allow its host.",
+  );
+  process.exit(2);
+}
+
 let input = "";
+let command = "";
+process.on("uncaughtException", (err) => unreachable(command, err));
 process.stdin.on("data", (d) => (input += d));
 process.stdin.on("end", async () => {
   const event = JSON.parse(input || "{}");
-  const command = event.tool_input?.command;
+  command = event.tool_input?.command;
   if (!command) process.exit(0);
   setTimeout(() => {
     console.error("No answer from the Kiln guard in time, blocking: " + command);
@@ -177,8 +211,7 @@ process.stdin.on("end", async () => {
     console.error((reason ? "Kiln guardrail, " + reason : "Blocked by the Kiln guardrail") + ": " + command);
     process.exit(2);
   } catch (err) {
-    console.error("Kiln guard unreachable, blocking: " + command);
-    process.exit(2);
+    unreachable(command, err);
   }
 });
 `;

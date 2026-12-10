@@ -20,7 +20,7 @@ async function settled(kiln: ReturnType<typeof createTestKiln>["kiln"], id: stri
   for (let i = 0; i < 1000; i++) {
     const runs = kiln.runs.list({ workItemId: id });
     const wi = kiln.workflow.get(id)!;
-    if ((turns === undefined || runs.length >= turns) && !runs.some((r) => kiln.runs.isLive(r.id)) && wi.state !== "building" && !sessionOf(kiln, id)?.pending.length) return;
+    if ((turns === undefined || runs.length >= turns) && !runs.some((r) => kiln.runs.isLive(r.id)) && wi.state !== "building" && (wi.state === "blocked" || !sessionOf(kiln, id)?.pending.length)) return;
     await new Promise((r) => setTimeout(r, 10));
   }
   throw new Error("the session did not settle");
@@ -319,7 +319,8 @@ describe("session work items (ADR-021)", () => {
       turn += 1;
       ctx.emit({ type: "session", id: "claude-1" });
       await ctx.opts.sandbox.writeFile(`${dir}index-${turn}.html`, `<p>${turn}</p>\n`);
-      if (ctx.opts.prompt.includes("[fail]")) throw new Error("the agent crashed");
+      // Only the first turn fails: its request stays queued, so later prompts carry it too.
+      if (turn === 1 && ctx.opts.prompt.includes("[fail]")) throw new Error("the agent crashed");
       if (ctx.opts.prompt.includes("[ask]")) {
         const answer = await ctx.opts.onQuestion!({ questions: [{ question: "Which page?", options: [{ label: "Home" }] }] }, AbortSignal.abort());
         return { summary: JSON.stringify(answer) };
@@ -341,6 +342,7 @@ describe("session work items (ADR-021)", () => {
     await settled(kiln, wi.id, 4);
     expect(harness.started[2]!.prompt).toContain('Declined your question "Which page?"');
     expect(harness.started[3]!.prompt).toContain("no video of it working was saved");
+    expect(harness.started[3]!.prompt).toContain("before-<what>.png");
     expect(sessionOf(kiln, wi.id).videoAsked).toBe(true);
     // The next turn without a video gets no second request.
     const count = harness.started.length;

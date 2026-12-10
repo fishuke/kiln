@@ -165,6 +165,25 @@ It needs `git`, the Claude Code CLI and Playwright with Chromium (`npm i -g play
 
 Extra arguments go to Vitest, so `pnpm test:live -t "small bug"` runs one case.
 
+## Test the whole stack on your machine
+
+`pnpm test:stack` runs Kiln the way a server runs it. It starts the API as its own process, creates a Simple factory with the setup wizard and files two tasks through the API. Real Claude Code agents work in Docker sandboxes behind the egress proxy. The repository is a local git one, so nothing is pushed anywhere. It costs a few dollars of model usage.
+
+It checks that:
+
+- a small bug ends in a pull request, the agent could run shell commands in its sandbox, and the tests on the branch pass;
+- a bug a person can see ends in a pull request that links a video, and the run has a before and an after screenshot.
+
+It needs Docker. It builds the runner image when it is missing and starts the egress proxy. Each run keeps its data, the API log and the evidence files in `.data/stack-e2e/<time>/`.
+
+| To use | Set |
+| --- | --- |
+| Amazon Bedrock | `KILN_LIVE_AWS_PROFILE` (or `AWS_PROFILE`) with an AWS profile that may call Claude on Bedrock. The script signs in when the session has expired. Agents get a short-term Bedrock key, not your AWS keys. |
+| A Claude subscription or API key | `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`. |
+| A cheaper or better model | `KILN_LIVE_PRESET` with `efficient` (default) or `quality`. |
+
+Extra arguments go to Vitest, so `pnpm test:stack -t "small bug"` runs one case. Set `KILN_STACK_REBUILD=1` to build the runner image again.
+
 ## Related pages
 
 - [Factory agents](../configuration/agents.md)

@@ -19,7 +19,7 @@ export type RunView = {
   status: string;
   agent?: string;
   error?: { code?: string; message?: string };
-  artifacts?: { kind: string; key: string; name?: string; url?: string }[];
+  artifacts?: { kind: string; key?: string; name?: string; url?: string }[];
 };
 export type TaskView = {
   id: string;
@@ -221,7 +221,7 @@ export function describe(t: TaskView) {
     `task ${t.id}: state ${t.state}${t.blockedReason ? ` (${t.blockedReason})` : ""}${t.retryAt ? `, retry at ${t.retryAt}` : ""}, pull request ${t.pr ? `#${t.pr.number}` : "none"}`,
     ...t.runs.map(
       (r) =>
-        `  run ${r.id} ${r.agent ?? ""}: ${r.status}${r.error ? ` ${r.error.code ?? ""} ${r.error.message ?? ""}` : ""}; artifacts ${(r.artifacts ?? []).map((a) => `${a.kind}:${a.key.split("/").pop()}`).join(", ") || "none"}`,
+        `  run ${r.id} ${r.agent ?? ""}: ${r.status}${r.error ? ` ${r.error.code ?? ""} ${r.error.message ?? ""}` : ""}; artifacts ${(r.artifacts ?? []).map((a) => `${a.kind}:${(a.key ?? a.url ?? "").split("/").pop()}`).join(", ") || "none"}`,
     ),
     ...t.gates.map((g) => `  gate ${g.kind} ${g.state}: ${g.title}`),
     ...(t.messages ?? []).slice(-6).map((m) => `  ${m.role}: ${m.text.replace(/\s+/g, " ").slice(0, 300)}`),

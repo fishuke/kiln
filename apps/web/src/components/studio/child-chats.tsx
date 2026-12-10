@@ -6,18 +6,11 @@ import { StatusSquare } from "@/components/kiln/run-visuals";
 import { Button } from "@/components/ui/button";
 import { Confirm } from "./confirm";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import type { RunStatus } from "@/lib/run-tree";
+import { STATUS_LABEL, type RunStatus } from "@/lib/run-tree";
 import type { Chat } from "@/lib/studio/types";
 import { cn } from "@/lib/utils";
 
-export const RUN_STATUS_LABEL: Record<RunStatus, string> = {
-  running: "Running",
-  awaiting_merge: "To merge",
-  blocked: "Needs you",
-  complete: "Done",
-  failed: "Failed",
-  cancelled: "Stopped",
-};
+export const RUN_STATUS_LABEL: Record<RunStatus, string> = STATUS_LABEL;
 
 /** One row of the Tasks panel: the run's status square, the chat, Open run, and Stop while it runs or Delete when it doesn't. */
 function TaskRow({

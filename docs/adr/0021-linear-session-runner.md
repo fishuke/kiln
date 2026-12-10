@@ -43,6 +43,13 @@ Everything else Kiln enforces stays the same:
 - Kiln keeps Claude session files only inside the sandbox. Losing the sandbox loses the memory, not the work: the branch is pushed after every turn.
 - A session factory still uses Kiln's audit, redaction, cost tracking and merge gate.
 
+## Amendment: statuses and follow-ups (#56, 2026-12-09)
+
+- **Every channel feeds the session.** A message on the task from any channel (the web, Slack, Linear, the forge) is the session's next message, under the factory's `followUpPermission`. A message to a parked session runs its next turn, unless a gate is still open there or its pull request is closed.
+- **Reviews.** A review on the session's pull request is its next message. One submitted on the forge passes `followUpPermission` like any message. One submitted on Kiln's review page is always acted on: that page needs `decide:merge`, which people hold and agents never do, as reviews there are for every task. The forge's review id keeps one review from running twice.
+- **Closed pull request.** "Waits in `handed_off` for a reply, a merge or a close" above changes for a pull request closed without merging: the task moves to `blocked` once no turn is running, because nothing is left to merge. Reopening the pull request puts it back in `handed_off`; cancelling ends it. Closing the issue still cancels the task.
+- **Shown status.** A session waiting with no open pull request shows **Answered**, not "To merge". Only a merge or a person (Mark done) completes it (ADR-008).
+
 ## Amendment (2026-12-09): follow-through
 
 Kiln itself now starts session turns, not only a person's reply (issues 49, 50 and 52). On the engine tick it reads each live session's pull requests and feeds the same session a notice when CI fails on the head commit, when the pull request conflicts with its base, or when it is behind a base that must be up to date. At most 3 notices per pull request and kind, then a person is told. After a merge it watches the merge commit's checks for 45 minutes and starts a new session to fix the base branch when they fail. Kiln never merges, approves, rebases or force-pushes here; the agent commits and Kiln pushes as after any turn.

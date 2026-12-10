@@ -41,6 +41,7 @@ const STATUS_SQUARE: Record<RunStatus, string> = {
   complete: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
   running: "bg-violet-500/10 text-violet-600 dark:text-violet-400",
   awaiting_merge: "bg-sky-500/10 text-sky-600 dark:text-sky-400",
+  answered: "bg-teal-500/10 text-teal-600 dark:text-teal-400",
   failed: "bg-pink-500/10 text-pink-600 dark:text-pink-400",
   blocked: "bg-orange-500/10 text-orange-600 dark:text-orange-400",
   cancelled: "bg-slate-500/10 text-slate-500 dark:text-slate-400",
@@ -58,6 +59,7 @@ export function StatusGlyph({ status, className }: { status: RunStatus; classNam
       </svg>
     );
   if (status === "awaiting_merge") return <GitPullRequest className={cn(c, "text-sky-600 dark:text-sky-400")} />;
+  if (status === "answered") return <MessagesSquare className={cn(c, "text-teal-600 dark:text-teal-400")} />;
   if (status === "failed") return <Triangle className={cn(c, "fill-current text-pink-600 dark:text-pink-400")} />;
   if (status === "blocked") return <Square className={cn(c, "fill-current text-orange-600 dark:text-orange-400")} />;
   return <Square className={cn(c, "fill-current text-slate-500")} />;

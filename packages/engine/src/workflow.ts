@@ -124,9 +124,20 @@ export class Workflow {
   }
 
   private save(wi: Item): Item {
+    this.keepHandledReviews(wi);
     wi.updatedAt = this.k.clock.now().toISOString();
     this.k.store.put(C.workItems, wi);
     return wi;
+  }
+
+  /**
+   * A stage saves the copy of the item it read when it started. Reviews recorded meanwhile (onReviewSubmitted) would be
+   * lost with it, and a review handled twice, so the stored list and the copy's are merged. Only this list: it only grows.
+   */
+  private keepHandledReviews(wi: Item) {
+    const stored = this.k.store.get<Item>(C.workItems, wi.id)?.handledReviews;
+    if (!stored?.length) return;
+    wi.handledReviews = [...new Set([...stored, ...(wi.handledReviews ?? [])])].slice(-50);
   }
 
   /** Change fields of a stored item (not its state) and save it. */
@@ -294,6 +305,11 @@ export class Workflow {
       await this.k.gates.decide(question.id, { decision: "answer", answer: input.text, by: input.by, via: input.via ?? "web" });
       return this.get(id)!;
     }
+    // A session's follow-up, from any channel, is its next turn (ADR-021).
+    if (this.isSession(wi) && !input.fromRun && isActive(wi.state)) {
+      await this.sessionMessage(id, input.by, input.text, input.via ?? "web", attachments);
+      return this.get(id)!;
+    }
     this.addMessage(id, input.by, input.text, attachments);
     // The factory's "Who can send follow-ups" setting: anyone else's message is kept but does not steer the task.
     if (!input.fromRun && !this.k.runs.mayFollowUpTask(wi, input.by)) {
@@ -306,8 +322,8 @@ export class Workflow {
       return this.get(id)!;
     }
     if (!input.fromRun && wi.state === "blocked" && !open.length) void this.resume(id, `resumed after a message from ${input.by}`);
-    // Waiting for its merge: a message is feedback on the pull request.
-    if (!input.fromRun && wi.state === "handed_off" && wi.pr) void this.revise(id, input.by, input.text);
+    // Waiting for its merge, or answered without changes: a message is feedback, and the work goes back to the build stage.
+    if (!input.fromRun && wi.state === "handed_off") void this.revise(id, input.by, input.text);
     return this.get(id)!;
   }
 
@@ -321,6 +337,12 @@ export class Workflow {
       if (g.kind === "question" && !g.command) this.k.store.put(C.gates, { ...g, state: "expired", decision: "retry", decidedBy: by, decidedVia: "web", decidedAt: now });
     this.touch(id, by, `retried by ${by}`);
     this.k.audit(by, "work_item.retry", id);
+    // A session has no stage to run again: its next turn picks up where the last one stopped.
+    if (this.isSession(wi)) {
+      const fresh = this.get(id) as Item;
+      fresh.session = { ...(fresh.session ?? { turns: 1, pending: [] }), pending: [...(fresh.session?.pending ?? []), { by, text: "Continue where you stopped." }] };
+      this.save(fresh);
+    }
     void this.resume(id, `retried by ${by}`);
     return this.get(id)!;
   }
@@ -464,6 +486,7 @@ export class Workflow {
 
   private async run(id: string) {
     for (let guard = 0; guard < 50; guard++) {
+      this.applyPendingRevision(id);
       const wi = this.get(id);
       if (!wi || !isActive(wi.state) || wi.state === "blocked") return;
       if (wi.retryAt) {
@@ -479,8 +502,26 @@ export class Workflow {
         after.restarts = undefined;
         this.save(after);
       }
-      if (r !== "continue") return;
+      if (r !== "continue" && !this.applyPendingRevision(id)) return;
     }
+  }
+
+  /** Findings that could not reach the stage at work send the task back to build now that it ended (see onReviewSubmitted). */
+  private applyPendingRevision(id: string): boolean {
+    const pending = this.k.store.get<PendingRevision>(C.pendingRevisions, id);
+    if (!pending) return false;
+    const wi = this.get(id);
+    const idx = wi?.plan?.stages.findIndex((st) => st.kind === "build") ?? -1;
+    // A blocked task keeps them until it runs again; a finished one has nothing to build.
+    if (wi?.state === "blocked") return false;
+    this.k.store.delete(C.pendingRevisions, id);
+    if (!wi || !isActive(wi.state) || idx < 0) return false;
+    for (const g of this.k.gates.list({ workItemId: id, state: "open" })) if (g.kind === "merge") this.k.store.put(C.gates, { ...g, state: "expired", decidedBy: "kiln:revision" });
+    wi.plan!.cursor = idx;
+    wi.review = { verdict: "changes_requested", findings: pending.findings, reviewers: pending.reviewers };
+    this.save(wi);
+    if (wi.state !== "building") this.move(wi, "building", `review from ${pending.reviewers.join(", ")}`);
+    return true;
   }
 
   private resolved(wi: WorkItem): ResolvedFactory {
@@ -1562,6 +1603,12 @@ export class Workflow {
   private async handoff(wi: Item, summary?: string): Promise<StepResult> {
     if (wi.state === "handed_off") return "wait";
     if (!wi.pr) return this.finishWithoutChanges(wi, this.lastSummary(wi));
+    // A pull request closed while the work ran: there is nothing to merge until it is reopened.
+    if (this.closedPrs(wi).length) {
+      this.save(wi);
+      this.parkClosed(wi.id);
+      return "wait";
+    }
     const repo = this.repoOf(wi);
     await this.forgeOf(repo).addLabels(repo, wi.pr.number, [`factory:${this.resolved(wi).factory.alias ?? wi.factory}`]);
     this.move(wi, "handed_off", "pull request ready for a human merge");
@@ -1587,7 +1634,13 @@ export class Workflow {
   private async sessionTurn(wi: Item): Promise<StepResult> {
     const s: SessionState = wi.session ?? { turns: 0, pending: [] };
     const first = s.turns === 0;
-    if (!first && !s.pending.length) return "done";
+    if (!first && !s.pending.length) {
+      // Nothing new to work on: the task waits for the person, not in building.
+      if (wi.state === "building") this.move(wi, "handed_off", "nothing to continue");
+      // A pull request closed meanwhile: nothing is left to merge, so the task parks for it (as after a turn).
+      if (this.closedPrs(this.get(wi.id)!).length) this.parkClosed(wi.id);
+      return "done";
+    }
     const messages = s.pending.map((m) => `${m.by}: ${m.text}`).join("\n\n");
     // Without the kept sandbox (a restart, the idle limit) Claude starts over: it gets the request and everything since.
     const cold = [this.briefing(wi), "", "This continues earlier work on this branch; the conversation so far is above.", "", "New:", messages].join("\n");
@@ -1636,18 +1689,25 @@ export class Workflow {
     const now = this.get(wi.id)!;
     if (now.state !== "building") return "done";
     this.move(now, "handed_off", stopped ? "turn stopped" : "turn finished");
+    // Its pull request was closed during the turn: the session needs a person, not a merge.
+    if (this.closedPrs(now).length) this.parkClosed(now.id);
     return (this.get(wi.id) as Item).session?.pending.length ? "continue" : "done";
   }
 
   /** A person's message in a session: fed into the running turn, or the next turn's request. */
-  async sessionMessage(id: string, by: string, text: string, via = "web") {
+  /** `review`: a review made in Kiln's review page, acted on even from someone the factory does not take follow-ups from. */
+  async sessionMessage(id: string, by: string, text: string, via = "web", attachments: Attachment[] = [], opts: { review?: boolean; recorded?: boolean } = {}) {
     const wi = this.get(id) as Item | undefined;
     if (!wi || !this.isSession(wi) || !isActive(wi.state)) return;
-    this.addMessage(id, by, text);
-    if (!this.k.runs.mayFollowUpTask(wi, by)) {
+    // `recorded`: the message is already in the conversation (a forge review declined before it was made in Kiln).
+    if (!opts.recorded) this.addMessage(id, by, text, attachments);
+    // The agent reads the files from the conversation; the turn names them.
+    if (attachments.length) text = `${text}\n(attached ${attachments.map((a) => a.name).join(", ")})`;
+    if (!opts.review && !this.k.runs.mayFollowUpTask(wi, by)) {
       this.k.audit(by, "work_item.followup_declined", id, { via });
       return;
     }
+    this.unparkSession(id, by);
     await this.feedSession(id, by, text);
   }
 
@@ -1679,6 +1739,15 @@ export class Workflow {
     fresh.session = { ...(fresh.session ?? { turns: 1, pending: [] }), pending: [...(fresh.session?.pending ?? []), { by, text }] };
     this.save(fresh);
     void this.advance(id);
+  }
+
+  /** A parked session (a restart, a failed turn) goes back to work on a message: its next turn runs. */
+  private unparkSession(id: string, by: string) {
+    const wi = this.get(id);
+    // A gate still open (a question, a budget stop) or a closed pull request keeps it parked: that needs its own answer.
+    if (wi?.state !== "blocked" || this.k.gates.list({ workItemId: id, state: "open" }).length || this.closedPrs(wi).length) return;
+    wi.blockedReason = undefined;
+    this.move(wi, "handed_off", `continued by ${by}`);
   }
 
   /**
@@ -1851,16 +1920,83 @@ export class Workflow {
     return this.complete(wi.id, { by: "merge", ref: (wi.prs ?? []).length > 1 ? (wi.prs ?? []).map((p) => `${p.repo}#${p.number}`).join(", ") : ref });
   }
 
-  /** A pull request of a change set was closed without merging: the work item is flagged for a person. */
+  /**
+   * A pull request was closed without merging: nothing is left to merge, so the work item needs a person instead of
+   * waiting for a merge. A change set cannot ship as a whole without it either.
+   */
   async onPullRequestClosed(repo: string, number: number) {
     const wi = this.byPullRequest(repo, number);
-    if (!wi || wi.state === "complete" || (wi.prs ?? []).length < 2) return wi;
-    upsertPr(wi, { ...prFor(wi, repo)!, closedAt: this.k.clock.now().toISOString() });
-    wi.blockedReason = `${repo}#${number} was closed without merging; the change set cannot ship as a whole`;
+    if (!wi || !isActive(wi.state)) return wi;
+    const prev = prFor(wi, repo);
+    if (!prev || prev.mergedAt || prev.closedAt) return wi;
+    upsertPr(wi, { ...prev, closedAt: this.k.clock.now().toISOString() });
     this.say(wi, "kiln", "system", `${repo}#${number} was closed without merging. Reopen it, or tell me how to continue.`);
     this.save(wi);
+    const at = this.k.clock.now().toISOString();
+    for (const g of this.k.gates.list({ workItemId: wi.id, state: "open" })) {
+      if (g.kind !== "merge") continue;
+      this.k.store.put(C.gates, { ...g, state: "expired", decision: "closed", decidedBy: `forge:closed:${repo}#${number}`, decidedAt: at });
+      this.k.bus.publish("gate.decided", { gateId: g.id, workItemId: wi.id, decision: "closed", by: `forge:closed:${repo}#${number}` });
+      this.k.audit("forge", "gate.expired", g.id, { reason: `${repo}#${number} closed without merging` });
+    }
+    // Work in flight (a turn, a revision) finishes first: hand-off parks it then (see handoff and sessionTurn).
+    if (wi.state === "handed_off" || wi.state === "blocked") this.parkClosed(wi.id);
     await this.k.notify(wi, `${repo}#${number} was closed; "${wi.title}" needs a person.`);
-    return wi;
+    return this.get(wi.id);
+  }
+
+  /** A pull request closed without merging is reopened: it is open again, and a task parked for it waits for its merge again. */
+  async onPullRequestReopened(repo: string, number: number) {
+    const wi = this.byPullRequest(repo, number) as Item | undefined;
+    const prev = wi && prFor(wi, repo);
+    // Nothing to undo: the event is not this task's (automations may still act on it).
+    if (!wi || !isActive(wi.state) || !prev?.closedAt) return undefined;
+    const closedAt = prev.closedAt;
+    upsertPr(wi, { ...prev, closedAt: undefined });
+    this.say(wi, "kiln", "system", `${repo}#${number} was reopened.`);
+    this.save(wi);
+    if (!isClosedPark(wi)) return this.get(wi.id);
+    if (this.closedPrs(wi).length) {
+      this.parkClosed(wi.id);
+      return this.get(wi.id);
+    }
+    const fresh = this.get(wi.id) as Item;
+    fresh.blockedReason = undefined;
+    fresh.blockedForClose = undefined;
+    this.move(fresh, "handed_off", `${repo}#${number} reopened`);
+    // The merge gates this close expired open again, as they were (a session has none).
+    const expired = this.k.gates.list({ workItemId: wi.id }).filter((g) => g.kind === "merge" && g.decidedBy === `forge:closed:${repo}#${number}` && (g.decidedAt ?? "") >= closedAt);
+    for (const g of expired) await this.k.gates.open({ workItem: fresh, kind: g.kind, name: g.name, def: this.gateDef(fresh, g.name), title: g.title, question: g.question, evidence: g.evidence, assignees: g.assignees });
+    return this.get(wi.id);
+  }
+
+  /** Pull requests of the task closed without merging. */
+  private closedPrs(wi: WorkItem) {
+    return (wi.prs ?? (wi.pr ? [wi.pr] : [])).filter((p) => p.closedAt && !p.mergedAt);
+  }
+
+  /** Park a task whose pull request was closed without merging: nothing is left to merge, so it needs a person. */
+  private parkClosed(id: string) {
+    const wi = this.get(id);
+    const closed = wi ? this.closedPrs(wi) : [];
+    if (!wi || !closed.length) return;
+    const names = closed.map((p) => `${p.repo}#${p.number}`).join(", ");
+    const reason =
+      (wi.prs ?? []).length > 1
+        ? `${names} was closed without merging; the change set cannot ship as a whole. Reopen it to continue, or cancel the task.`
+        : `${names} was closed without merging. Reopen it to continue, or cancel the task.`;
+    // Blocked for another reason (a question, a failure): that reason stays; this one shows once it is resolved.
+    if (wi.state === "blocked") {
+      if (isClosedPark(wi)) this.update(id, (w) => {
+        w.blockedReason = reason;
+        w.blockedForClose = reason;
+      });
+      return;
+    }
+    this.park(id, reason);
+    this.update(id, (w) => {
+      if (w.state === "blocked" && w.blockedReason === reason) w.blockedForClose = reason;
+    });
   }
 
   /** What a spec retry can run on: the spec agent, its harness and configured model, the factory's routers and the model that wrote the spec. */
@@ -1928,17 +2064,74 @@ export class Workflow {
   }
 
   /** New review comments on a handed-off PR send the work back to implementation. */
-  async onReviewSubmitted(repo: string, number: number, text: string, by: string, body = text) {
+  /**
+   * A review on a task's pull request. `via` says where it was made: "kiln" (Kiln's review page, by a signed-in person) or
+   * the forge. `reviewId` is the forge's id of the review, so the review made in Kiln and the forge's webhook for it are
+   * handled once, in either order; without it, the reviewer's forge `login` and the text.
+   */
+  async onReviewSubmitted(repo: string, number: number, text: string, by: string, opts: { via: string; body?: string; login?: string; reviewId?: string }) {
     const wi = this.byPullRequest(repo, number);
     if (!wi || !isActive(wi.state)) return;
-    const key = `${by}:${body.trim()}`;
-    if (wi.handledReviews?.includes(key)) return;
-    this.addMessage(wi.id, by, text);
-    const fresh = this.get(wi.id)!;
-    fresh.handledReviews = [...(fresh.handledReviews ?? []), key].slice(-50);
-    if (fresh.pr && !fresh.pr.firstReviewAt) fresh.pr.firstReviewAt = this.k.clock.now().toISOString();
-    this.save(fresh);
-    await this.revise(wi.id, by, text);
+    const key = opts.reviewId ? `review:${opts.reviewId}` : `${opts.login ?? by}:${(opts.body || text).trim()}`;
+    const handled = wi.handledReviews ?? [];
+    const kiln = opts.via === "kiln";
+    const session = this.isSession(wi);
+    let deliver = text;
+    let recorded = false;
+    if (handled.includes(key)) {
+      // The forge's webhook came first and carried the review body only: the line comments made in Kiln still go to the agent.
+      if (!kiln || handled.includes(`${key}:lines`)) return;
+      deliver = text.slice((opts.body ?? "").trim().length).trim();
+      if (!deliver) return;
+    } else if (handled.includes(`${key}:seen`)) {
+      // Declined from the forge and already in the conversation: only the same review made in Kiln acts on it.
+      if (!kiln) return;
+      recorded = true;
+    }
+    // A session takes a forge review like any message, under the factory's follow-up permission; one made in Kiln is acted on.
+    const acted = !session || kiln || this.k.runs.mayFollowUpTask(wi, by);
+    this.update(wi.id, (w) => {
+      // A declined review is marked seen, not handled: the same review made in Kiln afterwards is still acted on.
+      const marks = !acted ? [`${key}:seen`] : kiln ? [key, `${key}:lines`] : [key];
+      w.handledReviews = [...(w.handledReviews ?? []), ...marks.filter((m) => !w.handledReviews?.includes(m))].slice(-50);
+      if (acted && w.pr && !w.pr.firstReviewAt) w.pr.firstReviewAt = this.k.clock.now().toISOString();
+    });
+    if (session) {
+      const prefix = deliver === text ? "Pull request review" : "Pull request review, line comments";
+      await this.sessionMessage(wi.id, by, `${prefix}: ${deliver}`, opts.via, [], { review: kiln, recorded });
+      return;
+    }
+    this.addMessage(wi.id, by, deliver);
+    // Back at work for a review already (the forge's webhook for this one came first, or another review): the build that
+    // runs now hears it, so one build answers both. Without a build at work, or if it can't be told, it goes back to build.
+    const now = this.get(wi.id)!;
+    if (now.state === "building" && now.review?.verdict === "changes_requested") {
+      const findings = [...now.review.findings, deliver];
+      const buildStage = now.plan?.stages.find((st) => st.kind === "build")?.id;
+      const live = this.k.runs.list({ workItemId: wi.id }).find((r) => r.stage === buildStage && this.k.runs.isActive(r.id) && r.status === "running");
+      if (live) {
+        try {
+          await this.k.runs.steer(live.id, `Review findings to address:\n${deliver}`, by);
+          this.update(wi.id, (w) => {
+            w.review = { ...w.review!, findings, reviewers: [...new Set([...w.review!.reviewers, by])] };
+          });
+          return;
+        } catch (err) {
+          this.k.audit(by, "work_item.steer_failed", wi.id, { run: live.id, error: err instanceof Error ? err.message : String(err) });
+        }
+      }
+      // The stage at work keeps its course; once it ends, the build runs again with every finding so far. The findings are
+      // kept apart from the item, which the stage at work saves from its own copy.
+      const prev = this.k.store.get<PendingRevision>(C.pendingRevisions, wi.id);
+      this.k.store.put<PendingRevision>(C.pendingRevisions, {
+        id: wi.id,
+        findings: prev ? [...prev.findings, deliver] : findings,
+        reviewers: [...new Set([...(prev?.reviewers ?? now.review!.reviewers), by])],
+      });
+      void this.advance(wi.id);
+      return;
+    }
+    await this.revise(wi.id, by, deliver);
   }
 
   /** Send handed-off work back to the build stage with a person's feedback; false when there is no build stage. */
@@ -1954,6 +2147,14 @@ export class Workflow {
     await this.advance(id);
     return true;
   }
+}
+
+/** Review findings waiting for the stage at work to end (keyed by work item id). */
+type PendingRevision = { id: string; findings: string[]; reviewers: string[] };
+
+/** Blocked because Kiln parked the task for a pull request closed without merging, and for nothing since. */
+function isClosedPark(wi: WorkItem): boolean {
+  return wi.state === "blocked" && Boolean(wi.blockedForClose) && wi.blockedReason === wi.blockedForClose;
 }
 
 /** Gates a spec retry applies to: a spec review, or the question a failed spec run left. */

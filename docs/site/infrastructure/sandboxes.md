@@ -85,6 +85,8 @@ Agents need the network to clone, install packages and call model APIs. Kiln kee
 - On Kubernetes the proxy enforces the server list only: add the hosts your runners list to `sandboxes.egressAllow` in the Helm values.
 - Kiln's API is always reachable from a run, at `KILN_SANDBOX_URL` (the public URL by default). The command guard and the Kiln MCP server are there.
 
+When a sandbox cannot reach the command guard, the guard blocks every shell command and the agent reports `Kiln guard unreachable at <url>` with the cause: the proxy's answer (`egress proxy answered 403`), a refused connection or DNS failure (`ECONNREFUSED`, `ENOTFOUND`), an untrusted certificate, or `guard answered 401` when the run token was refused. The usual fix is `KILN_SANDBOX_URL`: set it to an address of the API on the Docker network, such as `http://api:4000`, when the public URL only resolves or validates from outside the server, for example behind a VPN or a reverse proxy with an internal certificate. A guard that cannot be reached never lets a command through.
+
 When the proxy is not running, a Docker run that needs the network fails with `the sandbox egress proxy is not running on the Docker network kiln-egress` and the command to start it: `docker compose up -d egress-proxy`. `pnpm dev` starts it for you.
 - The proxy enforces host names, so you do not have to track IP addresses.
 - Keep model traffic going to your model gateway, and list only the gateway.

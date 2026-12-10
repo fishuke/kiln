@@ -183,6 +183,8 @@ export type KilnOptions = {
   runStopGraceMs?: number;
   /** Waits before a stage runs again after a run ended on a temporary error (default 1 to 30 minutes, six times). */
   stageRetryDelaysMs?: number[];
+  /** Waits before Kiln tries again to open a session's pull request (default 1, 5, 15 minutes). */
+  sessionPrRetryDelaysMs?: number[];
   /** How many restarts in a row may cut off the same stage before the task stops as blocked instead (KILN_RESTART_RESUMES, default 2; 0 never picks up). */
   restartResumes?: number;
   /** A worker that has not sent a heartbeat for this long is no longer connected (default 60 s). */
@@ -373,6 +375,16 @@ export class Kiln {
       });
     });
 
+    // A follow-up or subagent that pushes a session's branch after its turn: the pull request opens now. A turn's own run
+    // (no parent, not a continuation) opens it in the turn.
+    this.bus.subscribe("run.finished", async (e) => {
+      const run = this.runs.get(e.payload.runId);
+      if (!run?.workItemId || !(run.parentRunId || run.continuationOf) || !((run.result?.pushed as unknown[] | undefined) ?? []).length) return;
+      await this.workflow
+        .ensureSessionPullRequest(run.workItemId, run)
+        .catch((err) => this.audit("kiln", "session_pr.failed", run.workItemId!, { error: err instanceof Error ? err.message : String(err) }));
+    });
+
     if (options.autoScore !== false) {
       this.bus.subscribe("run.finished", async (e) => {
         const run = this.runs.get(e.payload.runId);
@@ -542,6 +554,11 @@ export class Kiln {
     for (const wi of this.workflow.list()) {
       if (wi.blockedReason === "waiting for CI" && wi.state === "building") await this.workflow.advance(wi.id);
       else if (wi.retryAt && wi.retryAt <= this.clock.now().toISOString() && isActive(wi.state) && wi.state !== "blocked") await this.workflow.advance(wi.id);
+      // Not awaited: opening a pull request never holds up the tick for the other items.
+      if (this.workflow.sessionPullRequestDue(wi))
+        void this.workflow
+          .ensureSessionPullRequest(wi.id)
+          .catch((err) => this.audit("kiln", "session_pr.failed", wi.id, { error: err instanceof Error ? err.message : String(err) }));
     }
     this.improvement.evaluateCanaries();
     // Self-improvement runs replays for minutes; it starts in the background and never holds up the tick.

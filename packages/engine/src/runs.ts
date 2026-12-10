@@ -1033,7 +1033,7 @@ export class RunService {
     if (run.status === "failed") run.error = { ...classifyError(new Error(run.summary || "the agent reported a failure")), retryable: false };
     if (run.status === "succeeded" && (input.push ?? run.kind === "work") && input.branch) {
       const pushed = await this.pushBranches(run, sandbox, repos, input.branch, token);
-      run.result = { ...run.result, pushed: pushed.pushed, ...(pushed.diffStat ? { diffStat: pushed.diffStat } : {}) };
+      run.result = { ...run.result, pushed: pushed.pushed, ...(pushed.diffStat ? { diffStat: pushed.diffStat } : {}), ...(pushed.changedFiles.length ? { changedFiles: pushed.changedFiles } : {}) };
     }
     return sandbox;
   }
@@ -1435,6 +1435,8 @@ export class RunService {
   private async pushBranches(run: Run, sandbox: Sandbox, repos: RepoRef[], branch: string, token: string) {
     const pushed: { repo: string; branch: string; sha: string }[] = [];
     const diffStat = { additions: 0, deletions: 0, files: 0 };
+    /** The paths the run changed, by repository (at most 200): Kiln asks for a video when people can see the change. */
+    const changedFiles: string[] = [];
     for (const r of repos) {
       const sh = (cmd: string, env?: Record<string, string>) => sandbox.exec(cmd, { cwd: r.name, trusted: true, env });
       // Commit leftovers, then read HEAD and the remote branch, in one exec.
@@ -1455,7 +1457,8 @@ export class RunService {
       head = pushable;
       if (start && start !== head) {
         for (const line of (await sh(`git diff --numstat ${start} ${head}`)).stdout.split("\n").filter(Boolean)) {
-          const [a, d] = line.split("\t");
+          const [a, d, path] = line.split("\t");
+          if (path && changedFiles.length < 200) changedFiles.push(repos.length > 1 ? `${r.name}/${path}` : path);
           diffStat.additions += Number(a) || 0;
           diffStat.deletions += Number(d) || 0;
           diffStat.files += 1;
@@ -1470,7 +1473,7 @@ export class RunService {
       pushed.push({ repo: repoKey(r), branch, sha: head });
       this.record(run, "pushed", `${repoKey(r)} ${branch} @ ${head.slice(0, 7)}${rewritten ? " (the agent rewrote the branch history; kept as one commit on top)" : ""}`);
     }
-    return { pushed, diffStat: diffStat.files ? diffStat : undefined };
+    return { pushed, diffStat: diffStat.files ? diffStat : undefined, changedFiles };
   }
 
   /**

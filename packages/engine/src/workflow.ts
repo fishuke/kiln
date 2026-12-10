@@ -20,7 +20,7 @@ export type StageKind = "triage" | "spec" | "build" | "verify" | "review" | "pre
 export type PlanStage = PipelineStage & { kind: StageKind };
 type Plan = { mode: "pipeline" | "foreman" | "direct" | "blueprint" | "agent" | "session"; stages: PlanStage[]; cursor: number };
 /** A session work item (ADR-021): turns run so far, Claude's session id, and messages waiting for the next turn. */
-type SessionState = { turns: number; harnessSessionId?: string; pending: { by: string; text: string }[] };
+type SessionState = { turns: number; harnessSessionId?: string; pending: { by: string; text: string }[]; videoAsked?: boolean };
 type Item = WorkItem & { plan?: Plan; session?: SessionState; pendingDiff?: { additions: number; deletions: number; files: number } };
 
 const TYPE_TO_KIND: Record<string, StageKind> = {
@@ -30,6 +30,12 @@ const TYPE_TO_KIND: Record<string, StageKind> = {
   VERIFY: "verify",
   REVIEW: "review",
 };
+
+/** Files whose change a person sees in a browser or app; tests and stories excluded. */
+export function isVisibleFile(path: string): boolean {
+  if (/(^|\/)(__tests__|e2e|tests?)\//.test(path) || /\.(test|spec|stories)\.[a-z]+$/i.test(path)) return false;
+  return /\.(html?|css|scss|sass|less|jsx|tsx|vue|svelte|astro)$/i.test(path);
+}
 
 type StepResult = "continue" | "wait" | "done";
 
@@ -1613,8 +1619,27 @@ export class Workflow {
     await this.k.notify(wi, answer);
     const now = this.get(wi.id)!;
     if (now.state !== "building") return "done";
+    this.askForVideo(now as Item, run);
     this.move(now, "handed_off", stopped ? "turn stopped" : "turn finished");
     return (this.get(wi.id) as Item).session?.pending.length ? "continue" : "done";
+  }
+
+  /**
+   * A turn that changed what people see (pages, styles, components) and saved no video gets one follow-up from Kiln in
+   * the same session: record the video. Once per task; the next turn's video is linked from the pull request.
+   */
+  private askForVideo(wi: Item, run: Run) {
+    if (run.status !== "succeeded" || !wi.session || wi.session.videoAsked) return;
+    const visible = ((run.result?.changedFiles as string[] | undefined) ?? []).filter(isVisibleFile);
+    if (!visible.length || this.k.runs.get(run.id)?.artifacts.some((a) => a.kind === "video")) return;
+    const text = [
+      `Your change touches what people see (${visible.slice(0, 5).join(", ")}) but no video of it working was saved.`,
+      "Record a short video of it now, as described in <visual_proof>: open the page or start the app, do what a user does, and end on the result. Save it in .kiln/artifacts/ and do not commit it.",
+      "Change code only if the video shows it does not work. End your turn with one line saying what the video shows.",
+    ].join(" ");
+    wi.session = { ...wi.session, videoAsked: true, pending: [...wi.session.pending, { by: "kiln", text }] };
+    this.save(wi);
+    this.k.audit("kiln", "session.video_requested", wi.id, { runId: run.id, files: visible.slice(0, 20) });
   }
 
   /** A person's message in a session: fed into the running turn, or the next turn's request. */

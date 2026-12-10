@@ -225,6 +225,42 @@ describe("session work items (ADR-021)", () => {
     expect(harness.started).toHaveLength(2);
   });
 
+  it("asks once for a video when a turn changed what people see without one, and links it from the pull request", async () => {
+    const { kiln, harness, forge, start } = sessionKiln(async (ctx) => {
+      const dir = ctx.opts.cwd ? `${ctx.opts.cwd}/` : "";
+      if (!ctx.opts.resume) {
+        ctx.emit({ type: "session", id: "claude-1" });
+        await ctx.opts.sandbox.writeFile(`${dir}index.html`, "<button>Add one</button>\n");
+        return { summary: "Fixed the button." };
+      }
+      await ctx.opts.sandbox.writeFile(`${dir}.kiln/artifacts/add-to-cart.webm`, "x".repeat(2000));
+      return { summary: "The video shows one item added per click." };
+    });
+    const wi = await start("the button adds two items");
+    for (let i = 0; i < 300 && harness.started.length < 2; i++) await new Promise((r) => setTimeout(r, 10));
+    await waitFor(kiln, wi.id, ["handed_off"]);
+    for (let i = 0; i < 300 && kiln.runs.list({ workItemId: wi.id }).some((r) => kiln.runs.isLive(r.id)); i++) await new Promise((r) => setTimeout(r, 10));
+    expect(harness.started).toHaveLength(2);
+    expect(harness.started[1]!.prompt).toContain("Your change touches what people see (index.html) but no video of it working was saved.");
+    const done = await waitFor(kiln, wi.id, ["handed_off"]);
+    const body = forge.pulls.find((p) => p.number === done.pr!.number)!.body ?? "";
+    expect(body).toMatch(/## Evidence\n- Video: \[add-to-cart\.webm\]/);
+  });
+
+  it("asks for no video when the change is not visible, or the turn already saved one", async () => {
+    const { kiln, harness, start } = sessionKiln(async (ctx) => {
+      const dir = ctx.opts.cwd ? `${ctx.opts.cwd}/` : "";
+      ctx.emit({ type: "session", id: "claude-1" });
+      await ctx.opts.sandbox.writeFile(`${dir}src/cart.js`, "export const total = () => 0;\n");
+      await ctx.opts.sandbox.writeFile(`${dir}src/cart.test.tsx`, "// test\n");
+      return { summary: "Fixed the total." };
+    });
+    const wi = await start("the total is wrong");
+    await waitFor(kiln, wi.id, ["handed_off"]);
+    await new Promise((r) => setTimeout(r, 200));
+    expect(harness.started).toHaveLength(1);
+  });
+
   it("stops the running turn on stop", async () => {
     const { kiln, linear, start, say } = sessionKiln(async (ctx) => {
       await ctx.nextSteer(5000);

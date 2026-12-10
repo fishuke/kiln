@@ -21,7 +21,7 @@ async function settled(kiln: ReturnType<typeof createTestKiln>["kiln"], id: stri
   for (let i = 0; i < 1000; i++) {
     const runs = kiln.runs.list({ workItemId: id });
     const wi = kiln.workflow.get(id)!;
-    if ((turns === undefined || runs.length >= turns) && !runs.some((r) => kiln.runs.isLive(r.id)) && wi.state !== "building" && !sessionOf(kiln, id)?.pending.length) return;
+    if ((turns === undefined || runs.length >= turns) && !runs.some((r) => kiln.runs.isLive(r.id)) && wi.state !== "building" && (wi.state === "blocked" || !sessionOf(kiln, id)?.pending.length)) return;
     await new Promise((r) => setTimeout(r, 10));
   }
   throw new Error("the session did not settle");
@@ -113,6 +113,27 @@ describe("session work items (ADR-021)", () => {
     expect(response).toContain("Fixed the login.");
     expect(response).toContain(done.pr!.url);
     expect(kiln.gates.list({ workItemId: wi.id, state: "open" })).toEqual([]);
+  });
+
+  it("stops with the reason, not ready for review, when the first turn fails and there is nothing to review", async () => {
+    // Given a session whose agent cannot work (bad model credentials, for one)
+    const { kiln, harness, start, say } = sessionKiln(async (ctx) =>
+      ctx.opts.prompt.includes("try again") ? edit(ctx) : { outcome: "failed", summary: "AWS authentication failed" },
+    );
+    // When its first turn fails without a commit
+    const wi = await start();
+    const done = await waitFor(kiln, wi.id, ["handed_off", "blocked"]);
+    // Then the task is stopped and says why, and has no pull request
+    expect(done.state).toBe("blocked");
+    expect(done.blockedReason).toContain("AWS authentication failed");
+    expect(done.pr).toBeUndefined();
+    // And a retry works on the request again; once the agent can work, a message gets the pull request
+    await kiln.workflow.retry(wi.id, "a@acme.test");
+    expect((await waitFor(kiln, wi.id, ["handed_off", "blocked"])).state).toBe("blocked");
+    expect(harness.started).toHaveLength(2);
+    await say("try again");
+    await waitFor(kiln, wi.id, ["handed_off"]);
+    expect(kiln.workflow.get(wi.id)!.pr).toBeDefined();
   });
 
   it("gives the session's agent Atlas's workflow skills next to the factory's own", async () => {
@@ -309,6 +330,32 @@ describe("session work items (ADR-021)", () => {
     expect(sessionOf(kiln, wi.id).videoAsked).toBeUndefined();
   });
 
+  it("asks for no video when the pull request was closed during the turn", async () => {
+    let closePr: (() => Promise<void>) | undefined;
+    const { kiln, harness, forge, start, say } = sessionKiln(async (ctx) => {
+      const dir = ctx.opts.cwd ? `${ctx.opts.cwd}/` : "";
+      ctx.emit({ type: "session", id: "claude-1" });
+      if (!ctx.opts.resume) {
+        await ctx.opts.sandbox.writeFile(`${dir}src/cart.js`, "export const total = () => 0;\n");
+        return { summary: "Fixed the total." };
+      }
+      await closePr!();
+      await ctx.opts.sandbox.writeFile(`${dir}index.html`, "<p>new</p>\n");
+      return { summary: "Changed the page." };
+    });
+    const wi = await start("the total is wrong");
+    await settled(kiln, wi.id);
+    const pr = kiln.workflow.get(wi.id)!.pr!;
+    closePr = async () => {
+      await forge.closePullRequest({ owner: "acme", name: "web" }, pr.number);
+      await kiln.workflow.onPullRequestClosed(pr.repo, pr.number);
+    };
+    await say("and the page");
+    await settled(kiln, wi.id, 2);
+    expect(harness.started).toHaveLength(2);
+    expect(sessionOf(kiln, wi.id).videoAsked).toBeUndefined();
+  });
+
   it("asks for a video once per task, and not after a failed turn or one that ended on its question", async () => {
     let turn = 0;
     const { kiln, harness, start, say } = sessionKiln(async (ctx) => {
@@ -316,7 +363,8 @@ describe("session work items (ADR-021)", () => {
       turn += 1;
       ctx.emit({ type: "session", id: "claude-1" });
       await ctx.opts.sandbox.writeFile(`${dir}index-${turn}.html`, `<p>${turn}</p>\n`);
-      if (ctx.opts.prompt.includes("[fail]")) throw new Error("the agent crashed");
+      // Only the first turn fails: its request stays queued, so later prompts carry it too.
+      if (turn === 1 && ctx.opts.prompt.includes("[fail]")) throw new Error("the agent crashed");
       if (ctx.opts.prompt.includes("[ask]")) {
         const answer = await ctx.opts.onQuestion!({ questions: [{ question: "Which page?", options: [{ label: "Home" }] }] }, AbortSignal.abort());
         return { summary: JSON.stringify(answer) };
@@ -338,6 +386,7 @@ describe("session work items (ADR-021)", () => {
     await settled(kiln, wi.id, 4);
     expect(harness.started[2]!.prompt).toContain('Declined your question "Which page?"');
     expect(harness.started[3]!.prompt).toContain("no video of it working was saved");
+    expect(harness.started[3]!.prompt).toContain("before-<what>.png");
     expect(sessionOf(kiln, wi.id).videoAsked).toBe(true);
     // The next turn without a video gets no second request.
     const count = harness.started.length;

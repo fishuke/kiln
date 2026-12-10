@@ -12,6 +12,7 @@
     "typecheck": "tsc -p tsconfig.json && pnpm --filter @kiln/web exec tsc --noEmit",
     "test": "vitest run && pnpm --filter @kiln/web test",
     "e2e": "vitest run e2e",
+    "test:stack": "bash scripts/stack-test.sh",
     "dev": "node scripts/dev.mjs",
     "dev:api": "tsx apps/api/src/main.ts",
     "dev:mcp": "tsx apps/mcp/src/main.ts",

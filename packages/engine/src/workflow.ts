@@ -1725,6 +1725,14 @@ export class Workflow {
     await this.k.notify(wi, answer);
     const now = this.get(wi.id)!;
     if (now.state !== "building") return "done";
+    // A turn that failed and left nothing to review is not ready for review: the task stops and says why.
+    // The turn's request goes back in the queue, so a retry works on it again and a message adds to it.
+    if (!stopped && run.status !== "succeeded" && !now.pr && !now.session?.pending.length) {
+      now.session = { ...now.session!, turns: s.turns, pending: s.pending };
+      this.save(now);
+      this.park(now.id, `${agent} could not finish: ${run.summary || run.error?.message || run.status}. Send a message or retry to try again.`);
+      return "done";
+    }
     this.askForVideo(now as Item, run);
     this.move(now, "handed_off", stopped ? "turn stopped" : "turn finished");
     // Its pull request was closed during the turn: the session needs a person, not a merge.
@@ -1738,13 +1746,14 @@ export class Workflow {
    */
   private askForVideo(wi: Item, run: Run) {
     if (run.status !== "succeeded" || !wi.session || wi.session.videoAsked) return;
-    // A turn that ended on its question needs the person's answer first.
-    if (this.k.gates.list({ workItemId: wi.id, state: "open" }).some((g) => g.kind === "question")) return;
+    // A turn that ended on its question, or whose pull request closed, needs the person first.
+    if (this.k.gates.list({ workItemId: wi.id, state: "open" }).some((g) => g.kind === "question") || this.closedPrs(wi).length) return;
     const visible = (ChangedFiles.safeParse(run.result?.changedFiles).data ?? []).filter(isVisibleFile);
     if (!visible.length || this.k.runs.get(run.id)?.artifacts.some((a) => a.kind === "video")) return;
     const text = [
       `Your change touches what people see (${visible.slice(0, 5).join(", ")}) but no video of it working was saved.`,
       "Record a short video of it now, as described in <visual_proof>: open the page or start the app, do what a user does, and end on the result. Save it in .kiln/artifacts/ and do not commit it.",
+      "Also save two screenshots of the same view in .kiln/artifacts/: before-<what>.png of the page as it was before your change (check the base branch out into a temporary folder with `git worktree add` and open the page from there) and after-<what>.png with your change.",
       "Change code only if the video shows it does not work. End your turn with one line saying what the video shows.",
     ].join(" ");
     wi.session = { ...wi.session, videoAsked: true, pending: [...wi.session.pending, { by: "kiln", text }] };
@@ -1887,7 +1896,9 @@ export class Workflow {
     const fresh = this.get(id) as Item;
     fresh.session = { ...(fresh.session ?? { turns: 1, pending: [] }), pending: [...(fresh.session?.pending ?? []), { by, text }] };
     this.save(fresh);
-    void this.advance(id);
+    // A session that stopped on a failed turn starts again from the message.
+    if (fresh.state === "blocked") void this.resume(id, `resumed after a message from ${by}`);
+    else void this.advance(id);
   }
 
   /** A parked session (a restart, a failed turn) goes back to work on a message: its next turn runs. */

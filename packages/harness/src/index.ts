@@ -129,6 +129,9 @@ const GUARD = new URL(${JSON.stringify(url)});
 const DEADLINE_MS = ${deadlineMs};
 
 // Sandboxes reach the network only through the egress proxy, and Node's fetch ignores HTTPS_PROXY.
+// The requests below speak to the proxy themselves, on an agent of their own: with NODE_USE_ENV_PROXY=1 (set in
+// sandboxes) Node's default agent proxies a request a second time and refuses the Host header of the first.
+const direct = new http.Agent();
 function post(body) {
   const proxy = process.env.HTTPS_PROXY || process.env.HTTP_PROXY || process.env.https_proxy || process.env.http_proxy;
   const headers = { "content-type": "application/json", "content-length": Buffer.byteLength(body), authorization: "Bearer " + (process.env.KILN_RUN_TOKEN || "") };
@@ -154,12 +157,12 @@ function post(body) {
     }
     const p = new URL(proxy);
     if (GUARD.protocol === "http:") {
-      const req = http.request({ host: p.hostname, port: p.port || 80, method: "POST", path: GUARD.href, headers: { ...headers, host: GUARD.host } }, read(resolve, reject));
+      const req = http.request({ agent: direct, host: p.hostname, port: p.port || 80, method: "POST", path: GUARD.href, headers: { ...headers, host: GUARD.host } }, read(resolve, reject));
       req.on("error", reject);
       return void req.end(body);
     }
     const target = GUARD.hostname + ":" + (GUARD.port || 443);
-    const connect = http.request({ host: p.hostname, port: p.port || 80, method: "CONNECT", path: target, headers: { host: target } });
+    const connect = http.request({ agent: direct, host: p.hostname, port: p.port || 80, method: "CONNECT", path: target, headers: { host: target } });
     connect.on("connect", (res, socket) => {
       socket.on("error", reject);
       if (res.statusCode !== 200) return reject(new Error("egress proxy answered " + res.statusCode + " to CONNECT " + target));

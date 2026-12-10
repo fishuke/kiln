@@ -81,6 +81,68 @@ describe("github forge", () => {
     expect(gh.cloneUrl(repo, "tok")).toBe("https://x-access-token:tok@github.com/acme/web.git");
   });
 
+  it("counts commit statuses, such as Jenkins, with check runs", async () => {
+    const gh = new GitHubForge({
+      token: "t",
+      fetch: fakeFetch({
+        "/check-runs": { check_runs: [{ name: "lint", status: "completed", conclusion: "success" }] },
+        "/status": { state: "failure", statuses: [{ context: "continuous-integration/jenkins/pr-merge", state: "error" }] },
+      }),
+    });
+    expect(await gh.checks(repo, "abc")).toEqual({
+      status: "failure",
+      runs: [
+        { name: "lint", conclusion: "success" },
+        { name: "continuous-integration/jenkins/pr-merge", conclusion: "failure" },
+      ],
+    });
+  });
+
+  it("keeps the checks pending while a commit status is pending, so the CI wait holds", async () => {
+    const gh = new GitHubForge({
+      token: "t",
+      fetch: fakeFetch({
+        "/check-runs": { check_runs: [{ name: "lint", status: "completed", conclusion: "success" }] },
+        "/status": { state: "pending", statuses: [{ context: "continuous-integration/jenkins/branch", state: "pending" }] },
+      }),
+    });
+    expect((await gh.checks(repo, "abc")).status).toBe("pending");
+  });
+
+  it("reads no commit statuses, instead of failing, when the app may not read them", async () => {
+    const gh = new GitHubForge({
+      token: "t",
+      fetch: (async (url: string) =>
+        url.includes("/status")
+          ? new Response("Resource not accessible by integration", { status: 403 })
+          : new Response(JSON.stringify({ check_runs: [{ name: "ci", status: "completed", conclusion: "success" }] }), { status: 200 })) as unknown as typeof fetch,
+    });
+    expect(await gh.checks(repo, "abc")).toEqual({ status: "success", runs: [{ name: "ci", conclusion: "success" }] });
+  });
+
+  it("reads mergeability, the base commit and the merge commit of a pull request", async () => {
+    const gh = new GitHubForge({
+      token: "t",
+      fetch: fakeFetch({
+        "/pulls/9": {
+          number: 9,
+          html_url: "https://github.com/acme/web/pull/9",
+          title: "T",
+          body: "",
+          head: { ref: "kiln/a", sha: "h1" },
+          base: { ref: "main", sha: "b1" },
+          state: "closed",
+          merged_at: "2026-12-09T10:00:00Z",
+          merge_commit_sha: "m1",
+          mergeable: false,
+          mergeable_state: "dirty",
+          user: { login: "kiln[bot]" },
+        },
+      }),
+    });
+    expect(await gh.getPullRequest(repo, 9)).toMatchObject({ state: "merged", headSha: "h1", baseSha: "b1", mergeSha: "m1", mergeable: false, mergeableState: "dirty" });
+  });
+
   it("opens pull requests against the repository's default branch", async () => {
     const seen: { url: string; method: string; body?: unknown }[] = [];
     const gh = new GitHubForge({

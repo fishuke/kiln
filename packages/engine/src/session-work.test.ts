@@ -2,6 +2,7 @@ import { FakeHarness, type FakeScript } from "@kiln/harness";
 import { FakeForge, FakeLinearAgentApi, type IncomingEvent } from "@kiln/integrations";
 import { describe, expect, it } from "vitest";
 import { createTestKiln, sampleTree, waitFor } from "./testing";
+import { FakeClock } from "./types";
 
 const ev = (
   event: string,
@@ -32,7 +33,8 @@ function withFactory(tree: ReturnType<typeof sampleTree>, extra?: string) {
   return tree;
 }
 
-function sessionKiln(script: FakeScript, opts: { questionWaitMinutes?: number; factoryExtra?: string } = {}) {
+function sessionKiln(script: FakeScript, opts: { questionWaitMinutes?: number; factoryExtra?: string; clock?: FakeClock; sessionPrRetryDelaysMs?: number[] } = {}) {
+  const { factoryExtra, ...options } = opts;
   const harness = new FakeHarness(script);
   const linear = new FakeLinearAgentApi();
   const forge = new FakeForge();
@@ -41,8 +43,8 @@ function sessionKiln(script: FakeScript, opts: { questionWaitMinutes?: number; f
     preview: false,
     harness: () => harness,
     adapters: { linearAgent: linear },
-    ...(opts.questionWaitMinutes !== undefined ? { questionWaitMinutes: opts.questionWaitMinutes } : {}),
-    tree: withFactory(sampleTree({ "automations/linear/automation.md": SESSION }), opts.factoryExtra),
+    tree: withFactory(sampleTree({ "automations/linear/automation.md": SESSION }), factoryExtra),
+    ...options,
   });
   const start = async (text = "fix the login") => {
     const { started } = await kiln.automations.handle(
@@ -70,6 +72,12 @@ function sessionKiln(script: FakeScript, opts: { questionWaitMinutes?: number; f
     );
   return { kiln, harness, linear, forge, start, say };
 }
+
+/** Wait until `cond` holds (the tick opens pull requests in the background). */
+async function until(cond: () => boolean, ms = 3000) {
+  for (const end = Date.now() + ms; !cond() && Date.now() < end; ) await new Promise((r) => setTimeout(r, 10));
+}
+const settle = () => new Promise((r) => setTimeout(r, 100));
 
 /** A turn that changes a file, so Kiln has a branch to push. */
 const edit: FakeScript = async (ctx) => {
@@ -105,6 +113,16 @@ describe("session work items (ADR-021)", () => {
     expect(response).toContain("Fixed the login.");
     expect(response).toContain(done.pr!.url);
     expect(kiln.gates.list({ workItemId: wi.id, state: "open" })).toEqual([]);
+  });
+
+  it("gives the session's agent Atlas's workflow skills next to the factory's own", async () => {
+    const { kiln, harness, start } = sessionKiln(edit);
+    const wi = await start();
+    await waitFor(kiln, wi.id, ["handed_off"]);
+    const names = (harness.started[0]!.skills ?? []).map((s) => s.name);
+    expect(names).toEqual(expect.arrayContaining(["implementation", "debug", "investigate", "verify-and-ship"]));
+    expect(new Set(names).size).toBe(names.length);
+    expect(harness.started[0]!.skills!.find((s) => s.name === "verify-and-ship")!.body).toContain("Kiln pushes the branch");
   });
 
   it("starts the next turn from a reply, in the same sandbox, resuming Claude's session", async () => {
@@ -482,5 +500,143 @@ describe("session work items (ADR-021)", () => {
     expect(harness.started[1]!.resume).toBeUndefined();
     expect(harness.started[1]!.prompt).toContain("fix the login");
     expect(harness.started[1]!.prompt).toContain("and the footer");
+  });
+  it("shows the session's pull request on the run that pushed it", async () => {
+    const { kiln, start } = sessionKiln(edit);
+    const wi = await start();
+    const done = await waitFor(kiln, wi.id, ["handed_off"]);
+    const run = kiln.runs.list({ workItemId: wi.id })[0]!;
+    expect(kiln.runs.get(run.id)!.artifacts.filter((a) => a.kind === "pr").map((a) => a.url)).toEqual([done.pr!.url]);
+  });
+
+  it("opens the pull request when a follow-up on the run page pushes the branch after the turn", async () => {
+    let turns = 0;
+    const { kiln, start } = sessionKiln(async (ctx) => {
+      turns += 1;
+      // The first turn only answers; the follow-up changes a file.
+      if (turns === 1) return { summary: "Looked around." };
+      return edit(ctx);
+    });
+    const wi = await start();
+    const first = await waitFor(kiln, wi.id, ["handed_off"]);
+    expect(first.pr).toBeUndefined();
+    const run = kiln.runs.list({ workItemId: wi.id })[0]!;
+    const { run: next } = await kiln.runs.followup(run.id, { message: "now fix it", by: "a@acme.test" });
+    for (let i = 0; i < 200 && !kiln.runs.get(next.id)!.finishedAt; i++) await new Promise((r) => setTimeout(r, 25));
+    expect((kiln.runs.get(next.id)!.result?.pushed as unknown[]).length).toBe(1);
+    for (let i = 0; i < 200 && !kiln.workflow.get(wi.id)!.pr; i++) await new Promise((r) => setTimeout(r, 25));
+    const pr = kiln.workflow.get(wi.id)!.pr;
+    expect(pr).toBeDefined();
+    expect(kiln.runs.get(next.id)!.artifacts.filter((a) => a.kind === "pr").map((a) => a.url)).toEqual([pr!.url]);
+  });
+
+  it("tries again after 1, 5 and 15 minutes when opening the pull request fails, says so twice, and starts over on the next push", async () => {
+    const clock = new FakeClock();
+    let turns = 0;
+    const { kiln, forge, start } = sessionKiln(
+      async (ctx) => {
+        turns += 1;
+        return edit(ctx);
+      },
+      { clock },
+    );
+    const open = forge.openPullRequest.bind(forge);
+    let fail = true;
+    let tries = 0;
+    forge.openPullRequest = async (input) => {
+      tries += 1;
+      if (fail) throw new Error("HTTP 502 from the forge");
+      return open(input);
+    };
+    const wi = await start();
+    await waitFor(kiln, wi.id, ["handed_off"]);
+    const said = () => kiln.workflow.get(wi.id)!.conversation.filter((m) => m.text.startsWith("Could not open a pull request")).map((m) => m.text);
+    expect(tries).toBe(1);
+    expect(said()).toEqual(["Could not open a pull request in acme/web: HTTP 502 from the forge. Kiln tries again in a few minutes."]);
+    await kiln.tick();
+    await settle();
+    expect(tries).toBe(1);
+    for (const [minutes, expected] of [[1, 2], [5, 3], [15, 4], [60, 4]] as const) {
+      clock.advance(minutes * 60_000);
+      await kiln.tick();
+      await until(() => tries === expected);
+      await settle();
+      expect(tries).toBe(expected);
+    }
+    expect(said()).toHaveLength(2);
+    expect(said()[1]).toContain("Kiln stopped trying");
+    // A later push starts the tries over.
+    fail = false;
+    const run = kiln.runs.list({ workItemId: wi.id })[0]!;
+    const { run: next } = await kiln.runs.followup(run.id, { message: "one more change", by: "a@acme.test" });
+    for (let i = 0; i < 200 && !kiln.workflow.get(wi.id)!.pr; i++) await new Promise((r) => setTimeout(r, 25));
+    expect(kiln.workflow.get(wi.id)!.pr).toBeDefined();
+    expect(kiln.runs.get(next.id)!.artifacts.some((a) => a.kind === "pr")).toBe(true);
+    expect(turns).toBe(2);
+  });
+
+  it("keeps a reply that arrives while the pull request is being opened", async () => {
+    let turns = 0;
+    const { kiln, forge, harness, start, say } = sessionKiln(async (ctx) => {
+      turns += 1;
+      if (turns === 1) return { summary: "Looked around." };
+      return edit(ctx);
+    });
+    const open = forge.openPullRequest.bind(forge);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let opening = false;
+    forge.openPullRequest = async (input) => {
+      opening = true;
+      await gate;
+      return open(input);
+    };
+    const wi = await start();
+    await waitFor(kiln, wi.id, ["handed_off"]);
+    const run = kiln.runs.list({ workItemId: wi.id })[0]!;
+    await kiln.runs.followup(run.id, { message: "now fix it", by: "a@acme.test" });
+    for (let i = 0; i < 200 && !opening; i++) await new Promise((r) => setTimeout(r, 25));
+    expect(opening).toBe(true);
+    await say("and the footer");
+    expect(kiln.workflow.get(wi.id)!.session?.pending.map((m) => m.text)).toEqual(["and the footer"]);
+    release();
+    for (let i = 0; i < 200 && harness.started.length < 3; i++) await new Promise((r) => setTimeout(r, 25));
+    expect(harness.started.at(-1)!.prompt).toContain("and the footer");
+    await waitFor(kiln, wi.id, ["handed_off"]);
+    expect(kiln.workflow.get(wi.id)!.pr).toBeDefined();
+  });
+
+  it("leaves a cancelled task without a pull request", async () => {
+    const { kiln, forge, start } = sessionKiln(edit);
+    forge.openPullRequest = async () => {
+      throw new Error("HTTP 502 from the forge");
+    };
+    const wi = await start();
+    await waitFor(kiln, wi.id, ["handed_off"]);
+    await kiln.workflow.cancel(wi.id, "a@acme.test");
+    let tries = 0;
+    forge.openPullRequest = async () => {
+      tries += 1;
+      throw new Error("unexpected");
+    };
+    await kiln.tick();
+    await kiln.workflow.ensureSessionPullRequest(wi.id);
+    await settle();
+    expect(tries).toBe(0);
+  });
+
+  it("never holds up the tick while a turn is running", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const { kiln, start } = sessionKiln(async (ctx) => {
+      await gate;
+      return edit(ctx);
+    });
+    const wi = await start();
+    await waitFor(kiln, wi.id, ["building"]);
+    const ticked = await Promise.race([kiln.tick().then(() => true), new Promise((r) => setTimeout(() => r(false), 2000))]);
+    expect(ticked).toBe(true);
+    release();
+    expect((await waitFor(kiln, wi.id, ["handed_off"])).pr).toBeDefined();
   });
 });

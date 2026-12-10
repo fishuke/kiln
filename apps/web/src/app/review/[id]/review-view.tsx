@@ -65,7 +65,7 @@ export function ReviewView({ model, factory }: { model: ReviewModel; factory: { 
       />
       <div className="mx-auto w-full max-w-6xl px-6 pt-8 pb-16">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-          <Badge variant="secondary">{stateLabel(model.state)}</Badge>
+          <Badge variant="secondary">{stateLabel(model.state, { pr: model.pr, prs: model.prs })}</Badge>
           {model.pr && (
             <a href={model.pr.url} target="_blank" rel="noreferrer" className="flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground">
               <GitPullRequest className="size-4" />

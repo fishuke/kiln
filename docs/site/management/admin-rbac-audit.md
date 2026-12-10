@@ -105,7 +105,7 @@ Kiln writes an entry with the time, the actor, the action and the target for:
 | Area | Actions |
 | --- | --- |
 | Definitions | `definition.applied` (with SHA, diff and canary share), `definition.rejected` (with errors), `canary.promoted`, `canary.rolled_back` |
-| Work items | `work_item.created`, `work_item.cancelled`, `notify.failed` (posting back to a thread or issue, or a notification to a person), `transcript.failed` |
+| Work items | `work_item.created`, `work_item.cancelled`, `work_item.resumed_after_restart` (a task picked up again after a restart, with the stage and how many restarts in a row), `notify.failed` (posting back to a thread or issue, or a notification to a person), `transcript.failed` |
 | Gates | `gate.approve`, `gate.reject`, `gate.answer`, with the surface used |
 | Runs | `run.steered` (with the message), `run.cancelled`, `run.paused`, `run.resumed` |
 | Self-improvement | `proposal.opened`, `proposal.approved`, `proposal.force_approved`, `proposal.rejected`, `proposal.empty`, `proposal.invalid` |

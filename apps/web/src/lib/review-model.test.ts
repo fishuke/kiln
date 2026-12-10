@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { stateLabel } from "./format";
 import { buildReviewModel, checkLines, pickProof, type ProofMedia } from "./review-model";
 
 const img = (name: string): ProofMedia => ({ kind: "image", name, url: `/files/${name}` });
@@ -86,5 +87,17 @@ describe("buildReviewModel", () => {
     expect(m.checks).toEqual([]);
     expect(m.steps).toEqual([]);
     expect(m.proof.more).toEqual([]);
+  });
+
+  it("keeps a change set merged in part to merge on the review page (#56)", () => {
+    const merged = { repo: "o/api", number: 1, url: "u1", mergedAt: "2026-12-09T10:00:00Z" };
+    const open = { repo: "o/web", number: 2, url: "u2" };
+    const m = buildReviewModel({ id: "wi_3", title: "t", state: "handed_off", createdAt: "2026-11-09T15:06:00Z", runs: [], pr: merged, prs: [merged, open] });
+    expect(stateLabel(m.state, { pr: m.pr, prs: m.prs })).toBe("To merge");
+  });
+
+  it("drops malformed pull requests of a change set", () => {
+    const m = buildReviewModel({ id: "wi_4", title: "t", state: "handed_off", createdAt: "2026-11-09T15:06:00Z", runs: [], prs: [{ repo: "o/web", number: "2" } as never] });
+    expect(m.prs).toBeUndefined();
   });
 });

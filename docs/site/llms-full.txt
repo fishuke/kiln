@@ -1488,7 +1488,7 @@ A gate can be approved or rejected from the [inbox](../management/inbox.md), a r
 
 When a gate expires with `park`, it closes as `expired` and the item moves to `blocked`. A message on a blocked item with nothing left open (for example, a follow-up after its question expired) resumes it at the stage that stopped. The task page also shows why it stopped, with a **Retry** button that restarts it there without a message.
 
-Runs live in the API process, so a restart (for example a deploy) cuts off whatever was running. On startup Kiln stops those runs as `blocked`, closes the command questions they were waiting on, and moves their tasks to `blocked` with the reason "Kiln restarted while this task was working". Retry, or a message, continues the task; a follow-up continues the run.
+Runs live in the API process, so a restart (for example a deploy) cuts off whatever was running. On startup Kiln stops those runs as `blocked` and closes the command questions they were waiting on. Their tasks pick up again by themselves at the stage that was cut off. A session's turn, and a task whose stage restarts kept cutting off (`KILN_RESTART_RESUMES`, see [Tasks and runs](../developer-tools/tasks-and-runs.md)), stop as `blocked` with the reason "Kiln restarted while this task was working"; Retry, or a message, continues them. A follow-up continues a cut-off run.
 
 A person who cancels, interrupts or pauses a stage's run stops the task too: it moves to `blocked` with the reason "<agent> was stopped (cancelled) in <stage>", and Kiln does not count it as the agent failing, start the agent again or open a question gate. Retry, or a message, continues it. Cancelling the task itself stops its runs and cancels it without opening a gate. A cancel also works while a run waits to retry after a platform error: the run ends as cancelled without another attempt.
 
@@ -2572,7 +2572,7 @@ Source: https://github.com/fishuke/kiln/blob/main/docs/site/developer-tools/task
 
 A **task** is a work item seen through the API: one request with its conversation, runs and outputs. A **run** is one agent execution. The foreman path starts several runs per task; agents can start subagents, so runs form a tree whose first run is the task's root. When a stage finishes, the foreman adds a short update to the conversation, for example "Implement done. Next: Verify." When a run ends on a temporary platform error (the network or the egress proxy away during a restart, a provider overloaded), Kiln retries it after 5 s, 20 s and 60 s, and then runs the stage again after 1, 2, 5, 10, 20 and 30 minutes. None of this reaches the conversation or asks anyone; the task stops only when all of it fails.
 
-When Kiln restarts in the middle of a task, the task picks up again by itself at the stage that was cut off, as if someone pressed Retry, and the conversation says so. Runs cut off by the restart end as `interrupted_by_restart`. If restarts cut off the same stage twice in a row, the third time the task stops as blocked instead, in case that stage is what brings Kiln down (`KILN_RESTART_RESUMES` sets how many tries; `0` always stops). A session's turn does not pick up again: send a message to continue it. Tasks waiting for CI carry on as before.
+When Kiln restarts in the middle of a task, the task picks up again by itself at the stage that was cut off, and the conversation says so. Unlike Retry, it keeps its loop counts (verify and review loops, blueprint stage visits). Runs cut off by the restart end as `interrupted_by_restart`. If restarts cut off the same stage twice in a row, the third time the task stops as blocked instead, in case that stage is what brings Kiln down (`KILN_RESTART_RESUMES` sets how many tries; `0` always stops). With an agent foreman, the count covers its work until one of its runs finishes or a person moves the task on. A finished stage, Retry, or a message that sends the task back to work starts the count afresh. A stage waiting to retry after a temporary error has not ended, so a restart during that wait counts toward the limit too. All tasks a restart cut off pick up at once; `KILN_MAX_CONCURRENT_RUNS` queues their runs. A session's turn does not pick up again: send a message to continue it. Tasks waiting for CI carry on as before.
 
 ## Dispatching work
 
@@ -2629,7 +2629,7 @@ Errors carry a `code` from the catalog (`GET /api/v1/errors`): for example `budg
 - `POST /runs/{id}/interrupt` stops what the agent is doing; the run is `BLOCKED` until a follow-up.
 - `GET /runs/{id}/timeline`, `/conversation` and `/transcript` show what happened; `/scores` its scores.
 - `PUT /runs/{id}/sharing {publicAccess: "VIEWER" | "EDITOR" | null}` shares the run with signed-in people who cannot otherwise see the factory.
-- With the factory's `followUpPermission: RUN_CREATOR`, follow-ups, steering and interrupts come only from the person who started the run (the first run of a continuation chain), its task's requester, or a factory admin; others get `not_authorized` (403). See [factory.yaml](../configuration/definitions-as-code.md#factoryyaml).
+- With the factory's `followUpPermission: RUN_CREATOR`, follow-ups, steering and interrupts come only from the person who started the run (the first run of a continuation chain), its task's requester, or a factory admin; others get `not_authorized` (403). A review on a session task's pull request is its next message: one submitted on the forge passes the same check, one submitted on Kiln's review page is always acted on, since that page needs `decide:merge` (people hold it, agents never do). See [factory.yaml](../configuration/definitions-as-code.md#factoryyaml).
 - Agents stay alive for follow-ups for `idleTimeoutMinutes` (default 10, 60 for subagents).
 
 ## Subagents and run tokens
@@ -3532,6 +3532,8 @@ Agents need the network to clone, install packages and call model APIs. Kiln kee
 - On Kubernetes the proxy enforces the server list only: add the hosts your runners list to `sandboxes.egressAllow` in the Helm values.
 - Kiln's API is always reachable from a run, at `KILN_SANDBOX_URL` (the public URL by default). The command guard and the Kiln MCP server are there.
 
+When a sandbox cannot reach the command guard, the guard blocks every shell command and the agent reports `Kiln guard unreachable at <url>` with the cause: the proxy's answer (`egress proxy answered 403`), a refused connection or DNS failure (`ECONNREFUSED`, `ENOTFOUND`), an untrusted certificate, or `guard answered 401` when the run token was refused. The usual fix is `KILN_SANDBOX_URL`: set it to an address of the API on the Docker network, such as `http://api:4000`, when the public URL only resolves or validates from outside the server, for example behind a VPN or a reverse proxy with an internal certificate. A guard that cannot be reached never lets a command through.
+
 When the proxy is not running, a Docker run that needs the network fails with `the sandbox egress proxy is not running on the Docker network kiln-egress` and the command to start it: `docker compose up -d egress-proxy`. `pnpm dev` starts it for you.
 - The proxy enforces host names, so you do not have to track IP addresses.
 - Keep model traffic going to your model gateway, and list only the gateway.
@@ -3801,7 +3803,7 @@ These variables on the API limit runs in sandboxes on this server. Runs on [self
 | `KILN_RUN_STALL_MINUTES` | `30` | Kiln stops a run when its agent sends no messages, tool calls or other events for this many minutes. Time the agent spends waiting for a person to answer its question does not count. |
 | `KILN_MAX_RUN_MINUTES` | `240` | Kiln stops a run after this many minutes, not counting time spent waiting for a person's answer. |
 | `KILN_QUESTION_WAIT_MINUTES` | `60` | How long a session's run waits for the answer to its agent's question. A waiting run keeps its sandbox and its `KILN_MAX_CONCURRENT_RUNS` slot. After this the agent ends its turn, and the answer, whenever it comes, starts the next turn. |
-| `KILN_RESTART_RESUMES` | `2` | After a restart, a task that was working picks up again at the stage that was cut off. When restarts cut off the same stage more times in a row than this, the task stops as blocked instead. `0` always stops. |
+| `KILN_RESTART_RESUMES` | `2` | After a restart, a task that was working picks up again at the stage that was cut off. When restarts cut off the same stage more times in a row than this, the task stops as blocked instead. `0` always stops. Retry starts the count afresh. Any value that is not a whole number from 0 stops the API at startup. |
 
 A run stopped for time ends as `error` with `infrastructure_timeout`, and is not tried again automatically. When the agent does not end within 60 seconds of the stop, Kiln removes its sandbox. The `/metrics` endpoint includes `kiln_runs_queued`.
 
@@ -4155,6 +4157,15 @@ Admins manage connections through the API:
 
 OAuth providers send the browser back to `GET /oauth/<provider>/callback`, which finishes the connection and redirects to the web app's integrations page. The `state` expires after 30 minutes and works once.
 
+### Connecting while you create a factory
+
+The create factory wizard has a Connect button next to each code host, chat app and issue tracker that is not connected yet. It opens the integrations page on that provider's panel and selects the provider in the wizard. Your answers and the current step are kept in the browser, so you come back to where you were:
+
+- After an OAuth connection, Kiln takes you straight back to the wizard. For providers you set up by pasting fields, use the "Back to factory setup" link at the top of the integrations page.
+- The draft is kept per person and team for 24 hours. It is cleared when the factory is created, when you press Exit and when you sign out. A session that expires does not clear it, so you can sign in again and carry on.
+- Custom setup commands are not kept, because they can hold tokens. Type them again when you come back.
+- The rest of the draft, including the description and the first task, is kept in plain text in this browser's local storage. Do not put secrets in them.
+
 Kiln builds adapters from a connection's credentials as soon as it is connected, so you do not restart the server. Providers configured with environment variables work the same way and take precedence.
 
 ### Approval links
@@ -4450,7 +4461,7 @@ This needs `KILN_PUBLIC_URL` (GitHub calls it) and `KILN_SECRET_KEY` (the key is
 
 ### By hand
 
-1. Create a GitHub App (Settings → Developer settings → GitHub Apps) with these repository permissions: Contents, Issues, Pull requests and Checks read and write, Metadata read.
+1. Create a GitHub App (Settings → Developer settings → GitHub Apps) with these repository permissions: Contents, Issues, Pull requests and Checks read and write, Commit statuses and Metadata read. Without Commit statuses, Kiln still works but does not see CI that reports through statuses (such as Jenkins).
 2. Set its webhook URL to `POST /webhooks/github` with a secret, and subscribe to Issues, Issue comment, Pull request, Pull request review, Pull request review comment, Check suite, Check run, Status, Workflow run and Push.
 3. Give Kiln the app's credentials and install the app on your organization:
 
@@ -5280,7 +5291,7 @@ Kiln writes an entry with the time, the actor, the action and the target for:
 | Area | Actions |
 | --- | --- |
 | Definitions | `definition.applied` (with SHA, diff and canary share), `definition.rejected` (with errors), `canary.promoted`, `canary.rolled_back` |
-| Work items | `work_item.created`, `work_item.cancelled`, `notify.failed` (posting back to a thread or issue, or a notification to a person), `transcript.failed` |
+| Work items | `work_item.created`, `work_item.cancelled`, `work_item.resumed_after_restart` (a task picked up again after a restart, with the stage and how many restarts in a row), `notify.failed` (posting back to a thread or issue, or a notification to a person), `transcript.failed` |
 | Gates | `gate.approve`, `gate.reject`, `gate.answer`, with the surface used |
 | Runs | `run.steered` (with the message), `run.cancelled`, `run.paused`, `run.resumed` |
 | Self-improvement | `proposal.opened`, `proposal.approved`, `proposal.force_approved`, `proposal.rejected`, `proposal.empty`, `proposal.invalid` |
@@ -6423,7 +6434,7 @@ Each work item records the definition SHA it runs under. During a [canary](../me
 
 A factory is simple or advanced, set by `flow` in `factory.yaml`. New factories are simple unless you pick Advanced when you create one. A factory without `flow` is advanced.
 
-- **Simple** (`flow: simple`). Every request, from any source, is one agent's session: the `IMPLEMENT` agent works on it at once in a sandbox that stays between replies, pushes its branch and keeps a draft pull request up to date after each turn. A reply starts the next turn with the agent's memory. There is no foreman routing, triage, spec, review or approval stop. A member or admin of the factory reviews and merges the pull request. Sessions are described in [ADR-021](https://github.com/fishuke/kiln/blob/main/docs/adr/0021-linear-session-runner.md).
+- **Simple** (`flow: simple`). Every request, from any source, is one agent's session: the `IMPLEMENT` agent works on it at once in a sandbox that stays between replies, pushes its branch and keeps a draft pull request up to date after each turn. A follow-up on the run page or a subagent that pushes the branch later opens the pull request too, and the run page lists it under Artifacts. If opening it fails, the task says why and Kiln tries again after 1, 5 and 15 minutes; then it stops and says so, and the next push or message tries again. A reply starts the next turn with the agent's memory. There is no foreman routing, triage, spec, review or approval stop. A member or admin of the factory reviews and merges the pull request. Sessions are described in [ADR-021](https://github.com/fishuke/kiln/blob/main/docs/adr/0021-linear-session-runner.md). After a turn, Kiln keeps watching the session's open pull requests about once a minute. When CI fails on the pull request's latest commit (a check run or a commit status, such as Jenkins; a cancelled check does not count), the same session gets the failing checks and its agent fixes them, at most three times per pull request; then you are told that CI still fails. The same goes for merge conflicts with the base branch, and for a branch that is behind a base that must be up to date before it can merge: you see a short warning on the task, and the agent merges the base in (never a rebase or force push). After the pull request merges, Kiln watches the checks on the merge commit for up to 45 minutes; if they fail, a new session starts to fix the base branch and you get the link. Every session's agent also has built-in workflow skills (implementation, debug, investigate, verify-and-ship); a factory skill with the same name replaces one.
 - **Advanced** (`flow: advanced`). The foreman's path below, or a [pipeline](../configuration/pipelines-and-gates.md), with its stages and gates.
 
 Kiln has no approver roles in either flow. Any member or admin of the factory can approve a gate or merge the pull request.
@@ -6475,6 +6486,24 @@ Three more states sit beside the main path:
 
 Every transition emits a `work_item.stage_changed` event with `from`, `to` and a reason.
 
+## Statuses in the web app
+
+The Runs list, the task page and the state pills show each task with one status:
+
+| Status | States | Meaning |
+| --- | --- | --- |
+| Running | received, triaging, planning, building, reviewing | The agents are working. |
+| Needs you | awaiting_spec, awaiting_preview, blocked | A gate waits for a person, or the task is parked. The reason shows next to the status. |
+| To merge | handed_off, with an open pull request | The agents are done. A person reviews and merges the pull request. |
+| Answered | handed_off, with no open pull request | The agent answered or checked something without changing code, or a session waits for its next message. A reply continues it. **Mark done** in the task menu completes it; like confirming a merge, it needs the `decide:merge` permission. |
+| Done | complete | Merged, or confirmed by a person. |
+| Cancelled | cancelled | A person cancelled it, or it was folded into another task. |
+| Failed | failed | The work cannot continue. |
+
+A session task shows its agent in the header, not the foreman: no foreman runs in a session. Stop is offered while work runs. A task that waits for a person is marked done, or cancelled, from the task menu.
+
+In a session, a message from any channel (the web, Slack, Linear, a review in Kiln or on the pull request) starts the next turn, from anyone the factory's [follow-up permission](../developer-tools/tasks-and-runs.md#talking-to-a-run) allows; a review on Kiln's review page (which needs `decide:merge`) always does. A session that Kiln parked, for example after a restart, continues on a message or on **Retry**.
+
 ## Where people decide
 
 The factory pauses at gates. Each gate appears in the [inbox](../management/inbox.md) and in the source thread.
@@ -6493,6 +6522,8 @@ Rejecting a spec sends the item back to the spec stage with your feedback. Rejec
 The factory never merges. A run token can push only `kiln/*` branches and cannot approve or merge. Your branch protection and reviewers do the rest. When the pull request merges, GitHub's `pull_request` webhook completes the work item. **Approve** on the merge gate instead marks it complete by human confirmation. **Request changes** on the merge gate, or a follow-up message while the work waits for its merge, sends your note to the agents: the work goes back to the build stage and returns with an updated pull request and a new merge gate. A linked Linear or Jira issue moves to its done state.
 
 New review comments on a handed-off pull request (any review that is not an approval) send the item back to build with the comments as findings.
+
+A pull request closed without merging leaves nothing to merge, so the item moves to `blocked` with the reason once no stage is running. Reopening the pull request puts the item back to waiting for its merge, with the merge gate the close expired. With [GitHub polling](../integrations/github.md) instead of webhooks, the next poll that sees the pull request open again does the same. An item already blocked for another reason keeps that reason. Otherwise cancel the item: work it does after a message would park again, since its pull request stays closed. A change set merged in part stays **To merge** until its last pull request merges.
 
 ## Related pages
 

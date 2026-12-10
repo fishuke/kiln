@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { INTEGRATIONS, integrationState, webhookUrl } from "./integration-catalog";
+import { initialPanel, INTEGRATIONS, integrationState, webhookUrl } from "./integration-catalog";
 
 const spec = (id: string) => INTEGRATIONS.find((i) => i.id === id)!;
 const legacy = { forge: "fake", tracker: "linear", chat: "fake", preview: "fake" };
@@ -27,5 +27,17 @@ describe("integration catalog", () => {
 
   it("builds webhook URLs", () => {
     expect(webhookUrl("https://kiln.example.com/", "/webhooks/github")).toBe("https://kiln.example.com/webhooks/github");
+  });
+});
+
+describe("initialPanel", () => {
+  const ids = ["github", "jira"];
+  it("opens the panel the wizard's Connect button names", () => {
+    expect(initialPanel(new URLSearchParams("connect=jira&return=/create"), ids)).toBe("jira");
+    expect(initialPanel(new URLSearchParams("open=github"), ids)).toBe("github");
+  });
+  it("ignores unknown or missing ids", () => {
+    expect(initialPanel(new URLSearchParams("connect=svn"), ids)).toBeUndefined();
+    expect(initialPanel(new URLSearchParams(""), ids)).toBeUndefined();
   });
 });

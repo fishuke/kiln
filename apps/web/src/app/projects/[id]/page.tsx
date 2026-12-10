@@ -6,6 +6,7 @@ import { Page, PageHeader, Section, StateBadge } from "@/components/kiln/ui";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { api, safe } from "@/lib/kiln";
+import { parsePrs } from "@/lib/run-tree";
 import { Environments } from "@/components/kiln/environments";
 
 export default async function ProjectPage({ params }: { params: Promise<{ id: string }> }) {
@@ -98,7 +99,7 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
                 <Link href={`/runs/${w.id}`} className="flex items-center gap-3 px-4 py-2.5 text-sm hover:bg-muted/50">
                   <span className="truncate">{w.title}</span>
                   <span className="ml-auto text-xs text-muted-foreground">{w.factory}</span>
-                  <StateBadge state={w.state} />
+                  <StateBadge state={w.state} prs={parsePrs(w)} />
                 </Link>
               </li>
             ))}

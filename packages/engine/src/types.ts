@@ -128,7 +128,7 @@ export type WorkItem = {
   evidence?: EvidencePackage;
   /** `needsHuman: false` when review-risk said no person needs to read the code (ADR-010). */
   review?: { verdict: string; findings: string[]; reviewers: string[]; needsHuman?: boolean };
-  /** Reviews already acted on (`<login>:<body>`), so the forge's webhook for a review sent from Kiln is not handled twice. */
+  /** Reviews already seen (`review:<id>`, or `<login>:<body>` without an id; `:seen` declined, `:lines` with line comments), so the forge's webhook for a review sent from Kiln is not handled twice. */
   handledReviews?: string[];
   loops: Record<string, number>;
   conversation: ConversationEntry[];
@@ -137,6 +137,8 @@ export type WorkItem = {
   costUsd: number;
   budgetUsd?: number;
   blockedReason?: string;
+  /** Set when Kiln parked the task because a pull request closed without merging: the reason it set, so a reopen clears only that block. */
+  blockedForClose?: string;
   /** Where the last restart cut this task off and how many restarts in a row cut it off there. */
   restarts?: { at: string; count: number };
   /** Set while a stage waits to retry after a temporary platform error; the tick retries it then. */
@@ -557,6 +559,7 @@ export const C = {
   decisions: "decision_logs",
   memories: "memories",
   skills: "skill_listings",
+  followThrough: "session_follow_through",
   proposals: "proposals",
   benchmarks: "benchmark_results",
   audit: "audit",
@@ -570,6 +573,8 @@ export const C = {
   workers: "workers",
   /** Events waiting for an agent foreman's next turn; deleted once the turn has read them. */
   foremanEvents: "foreman_events",
+  /** Per work item: review findings that could not reach the stage at work; the build runs again with them once it ends. Deleted when applied. */
+  pendingRevisions: "pending_revisions",
   scorerMeta: "scorer_meta",
   /** Per factory: when self-improvement last checked for failures (survives restarts). */
   selfImprovementChecks: "self_improvement_checks",

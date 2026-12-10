@@ -42,3 +42,7 @@ Everything else Kiln enforces stays the same:
 - A sandbox that stays alive costs memory while a session waits. The factory's idle limit (default 24 hours) bounds it. After the limit, the next reply starts cold from the conversation so far, as follow-ups do today.
 - Kiln keeps Claude session files only inside the sandbox. Losing the sandbox loses the memory, not the work: the branch is pushed after every turn.
 - A session factory still uses Kiln's audit, redaction, cost tracking and merge gate.
+
+## Amendment (2026-12-10): waiting for answers (#63)
+
+"The agent keeps its turn while it waits" above is bounded. While a turn waits for a person's answer, the wait counts toward neither the stall limit nor the max run duration. The turn waits up to `KILN_QUESTION_WAIT_MINUTES` (default 60), so an unanswered question does not hold a sandbox and a run slot; then the agent ends its turn with the question. An answer or decline that arrives when no turn waits for it (the turn was stopped, its wait ran out, or Kiln restarted) is the session's next message and starts its next turn. It is not held to `followUpPermission`, since deciding the question gate already checked who may answer.

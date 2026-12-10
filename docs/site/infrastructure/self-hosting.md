@@ -91,6 +91,7 @@ These variables on the API limit runs in sandboxes on this server. Runs on [self
 | `KILN_MAX_CONCURRENT_RUNS` | No limit | How many runs go at once. More runs wait as `queued` and start in order when a run ends. A queued run can be cancelled. |
 | `KILN_RUN_STALL_MINUTES` | `30` | Kiln stops a run when its agent sends no messages, tool calls or other events for this many minutes. Time the agent spends waiting for a person to answer its question does not count. |
 | `KILN_MAX_RUN_MINUTES` | `240` | Kiln stops a run after this many minutes, not counting time spent waiting for a person's answer. |
+| `KILN_QUESTION_WAIT_MINUTES` | `60` | How long a session's run waits for the answer to its agent's question. A waiting run keeps its sandbox and its `KILN_MAX_CONCURRENT_RUNS` slot. After this the agent ends its turn, and the answer, whenever it comes, starts the next turn. |
 | `KILN_RESTART_RESUMES` | `2` | After a restart, a task that was working picks up again at the stage that was cut off. When restarts cut off the same stage more times in a row than this, the task stops as blocked instead. `0` always stops. |
 
 A run stopped for time ends as `error` with `infrastructure_timeout`, and is not tried again automatically. When the agent does not end within 60 seconds of the stop, Kiln removes its sandbox. The `/metrics` endpoint includes `kiln_runs_queued`.

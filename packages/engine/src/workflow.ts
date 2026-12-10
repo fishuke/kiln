@@ -1618,11 +1618,11 @@ export class Workflow {
   }
 
   /** A person's message in a session: fed into the running turn, or the next turn's request. */
-  async sessionMessage(id: string, by: string, text: string, via = "web", opts: { notTo?: string } = {}) {
+  async sessionMessage(id: string, by: string, text: string, via = "web", opts: { notTo?: string; answer?: boolean } = {}) {
     const wi = this.get(id) as Item | undefined;
     if (!wi || !this.isSession(wi) || !isActive(wi.state)) return;
     this.addMessage(id, by, text);
-    if (!this.k.runs.mayFollowUpTask(wi, by)) {
+    if (!opts.answer && !this.k.runs.mayFollowUpTask(wi, by)) {
       this.k.audit(by, "work_item.followup_declined", id, { via });
       return;
     }
@@ -1708,10 +1708,18 @@ export class Workflow {
     const wi = this.get(gate.workItemId);
     if (!wi || !isActive(wi.state)) return;
     // A session's question is answered to the run that asked it while that run waits for it. Once it no longer
-    // waits (stopped, ended, or Kiln restarted), the answer goes to the session as a message and starts its next turn.
+    // waits (stopped, ended, its wait ran out, or Kiln restarted), the answer or decline goes to the session as a
+    // message and starts its next turn. GateService.decide resolves the run's waiter before it calls this, and
+    // `awaitsAnswer` is read before any await here: keep it that way, or an answer reaches the run and a new turn both.
     if (this.isSession(wi) && gate.kind === "question") {
-      if (gate.runId && gate.state === "answered" && gate.answer && !this.k.runs.awaitsAnswer(gate.id))
-        await this.sessionMessage(wi.id, gate.decidedBy ?? "a person", `Answer to your question "${gate.title}": ${gate.answer}`, gate.decidedVia ?? "web", { notTo: gate.runId });
+      if (gate.runId && (gate.state === "answered" || gate.state === "rejected") && !this.k.runs.awaitsAnswer(gate.id)) {
+        const text =
+          gate.state === "answered"
+            ? `Answer to your question "${gate.title}": ${gate.answer ?? ""}`
+            : `Declined your question "${gate.title}"${gate.answer ? `: ${gate.answer}` : ". Decide yourself and say what you assumed."}`;
+        // `answer`: GateService.decide already checked that this person may answer, so followUpPermission does not apply.
+        await this.sessionMessage(wi.id, gate.decidedBy ?? "a person", text, gate.decidedVia ?? "web", { notTo: gate.runId, answer: true });
+      }
       return;
     }
     // The person picked the change set's repositories (ADR-020).

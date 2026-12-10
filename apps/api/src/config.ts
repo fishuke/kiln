@@ -177,6 +177,7 @@ export function kilnFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfig 
     maxConcurrentRuns: positiveInt(env.KILN_MAX_CONCURRENT_RUNS),
     runStallMinutes: positiveInt(env.KILN_RUN_STALL_MINUTES),
     maxRunMinutes: positiveInt(env.KILN_MAX_RUN_MINUTES),
+    questionWaitMinutes: positiveInt(env.KILN_QUESTION_WAIT_MINUTES),
     restartResumes: env.KILN_RESTART_RESUMES && Number.isInteger(Number(env.KILN_RESTART_RESUMES)) && Number(env.KILN_RESTART_RESUMES) >= 0 ? Number(env.KILN_RESTART_RESUMES) : undefined,
     ownerEmail: env.KILN_OWNER_EMAIL || undefined,
     serverAdmins: (env.KILN_ADMIN_EMAILS ?? "").split(",").map((e) => e.trim()).filter(Boolean),

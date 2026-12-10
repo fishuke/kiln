@@ -106,7 +106,8 @@ export type ExecuteInput = {
 };
 
 /** How long a run waits for a person to answer its agent's question. */
-const QUESTION_WAIT_MS = 7 * 24 * 60 * 60_000;
+/** How long a run waits for a person's answer before its agent ends the turn (KILN_QUESTION_WAIT_MINUTES). */
+const QUESTION_WAIT_MINUTES = 60;
 /** A session's sandbox is destroyed after this long without a turn (KilnOptions.sessionIdleMs). */
 const SESSION_IDLE_MS = 24 * 60 * 60_000;
 
@@ -1558,14 +1559,23 @@ export class RunService {
     // Waiting on a person is not a stall: the watchdog and the max duration leave the run alone meanwhile.
     const resumed = limiter?.wait();
     this.asking.add(gate.id);
+    // The wait is capped so an unanswered question does not hold a sandbox and a run slot: the agent then ends its
+    // turn, and the answer, whenever it comes, starts the session's next turn (Workflow.onGateDecided).
+    const waitMs = (this.k.options.questionWaitMinutes ?? QUESTION_WAIT_MINUTES) * 60_000;
+    let aborted = false;
     const decided = await new Promise<Gate | undefined>((resolve) => {
-      signal.addEventListener("abort", () => resolve(undefined), { once: true });
-      void this.k.gates.wait(gate.id, QUESTION_WAIT_MS).then(resolve);
+      signal.addEventListener("abort", () => ((aborted = true), resolve(undefined)), { once: true });
+      void this.k.gates.wait(gate.id, waitMs).then(resolve);
     }).finally(() => {
       this.asking.delete(gate.id);
       resumed?.();
     });
-    if (!decided || decided.state === "open") return { denied: "Nobody answered the question. Decide yourself and say what you assumed." };
+    if (!decided || decided.state === "open")
+      return {
+        denied: aborted
+          ? "Nobody answered the question. Decide yourself and say what you assumed."
+          : "Nobody has answered yet. Do not guess: end your turn now, with the question as your reply. The person's answer will start your next turn.",
+      };
     if (decided.state === "rejected") return { denied: `${decided.decidedBy ?? "The person"} declined to answer${decided.answer ? `: ${decided.answer}` : "."}` };
     return { answers: { [q.question]: decided.answer ?? "" } };
   }

@@ -89,7 +89,7 @@ triggers:
 
 - One agent works the request at once. There is no triage, spec or review run first. When `agent` names a foreman, the factory's implementer does the work.
 - The first turn's prompt is the issue as the agent sees it: its fields, assignee and labels, every comment thread, and the repository. Images and files uploaded to the issue or its comments are downloaded into `.kiln/attachments/`. The agent also gets instructions to keep a task list and to end each turn with the answer, the pull request link or a question.
-- The agent asks with Claude's `AskUserQuestion`. Kiln's own `ask_user` tool is not offered in a session. The run waits for the answer, and the wait does not count toward its stall or time limits. When the answer comes after the turn ended (it was stopped, or Kiln restarted), the answer starts the session's next turn.
+- The agent asks with Claude's `AskUserQuestion`. Kiln's own `ask_user` tool is not offered in a session. The run waits for the answer, up to `KILN_QUESTION_WAIT_MINUTES` (60), and the wait does not count toward its stall or time limits. After that the agent ends its turn with the question. An answer or decline that comes after the turn ended (it was stopped, the wait ran out, or Kiln restarted) starts the session's next turn. Anyone who may answer the question may do so, whatever the factory's `followUpPermission`.
 - The first turn picks the repositories, in this order:
   1. a tag in the description: `[repo=web]`, `[repo=web#release]` (with a base branch), or `repos=api,web`,
   2. the issue's labels, matched against each repository's `routing.labels`,

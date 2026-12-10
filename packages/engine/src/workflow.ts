@@ -1710,7 +1710,7 @@ export class Workflow {
     // A session's question is answered to the run that asked it while that run waits for it. Once it no longer
     // waits (stopped, ended, or Kiln restarted), the answer goes to the session as a message and starts its next turn.
     if (this.isSession(wi) && gate.kind === "question") {
-      if (gate.state === "answered" && gate.answer && !this.k.runs.awaitsAnswer(gate.id))
+      if (gate.runId && gate.state === "answered" && gate.answer && !this.k.runs.awaitsAnswer(gate.id))
         await this.sessionMessage(wi.id, gate.decidedBy ?? "a person", `Answer to your question "${gate.title}": ${gate.answer}`, gate.decidedVia ?? "web", { notTo: gate.runId });
       return;
     }

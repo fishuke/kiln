@@ -174,6 +174,12 @@ export class Stack {
     }
   }
 
+  /** Everything a run's agent said, called and got back, as text. */
+  async transcript(runId: string) {
+    const events = await this.call<{ type: string; text?: string }[]>("GET", `/api/v1/runs/${runId}/events`);
+    return events.map((e) => `${e.type} ${e.text ?? ""}`).join("\n");
+  }
+
   /** Pull requests as the forge has them (the API keeps them in forge.json). */
   pulls(): PullRequest[] {
     const state = join(this.forgeDir, "forge.json");

@@ -172,6 +172,10 @@ export function browserServer(k: Pick<Kiln, "options">, harness: HarnessType, ag
     command: mcp.command,
     args: [
       ...(mcp.args ?? []),
+      // Playwright's own Chromium, which runner images carry: the default is Google Chrome, which they do not
+      // (and which has no Linux arm64 build).
+      "--browser",
+      "chromium",
       "--headless",
       "--isolated",
       "--no-sandbox",

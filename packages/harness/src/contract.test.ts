@@ -490,6 +490,25 @@ describe("command guard hook", () => {
     }
   });
 
+  it("reaches an http guard through the proxy when Node proxies by itself too (NODE_USE_ENV_PROXY=1, as sandboxes set it)", async () => {
+    let url = "";
+    const proxy = createServer((req, res) => {
+      url = req.url ?? "";
+      req.resume();
+      req.on("end", () => res.end(JSON.stringify({ verdict: "allow" })));
+    });
+    const port = await listen(proxy);
+    try {
+      const hook = await hookFor("http://kiln.example:4000/api/v1/guard");
+      const r = await runHook(hook, { HTTP_PROXY: `http://127.0.0.1:${port}`, HTTPS_PROXY: `http://127.0.0.1:${port}`, NODE_USE_ENV_PROXY: "1" });
+      expect(r.stderr).toBe("");
+      expect(r.status).toBe(0);
+      expect(url).toBe("http://kiln.example:4000/api/v1/guard");
+    } finally {
+      proxy.close();
+    }
+  });
+
   it("blocks the command when the guard doesn't answer before the hook's deadline", async () => {
     // A guard that never answers, like one waiting on a person who never decides.
     const guard = createServer(() => undefined);

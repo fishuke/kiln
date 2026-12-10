@@ -1738,8 +1738,8 @@ export class Workflow {
    */
   private askForVideo(wi: Item, run: Run) {
     if (run.status !== "succeeded" || !wi.session || wi.session.videoAsked) return;
-    // A turn that ended on its question needs the person's answer first.
-    if (this.k.gates.list({ workItemId: wi.id, state: "open" }).some((g) => g.kind === "question")) return;
+    // A turn that ended on its question, or whose pull request closed, needs the person first.
+    if (this.k.gates.list({ workItemId: wi.id, state: "open" }).some((g) => g.kind === "question") || this.closedPrs(wi).length) return;
     const visible = (ChangedFiles.safeParse(run.result?.changedFiles).data ?? []).filter(isVisibleFile);
     if (!visible.length || this.k.runs.get(run.id)?.artifacts.some((a) => a.kind === "video")) return;
     const text = [

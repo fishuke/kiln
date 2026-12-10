@@ -61,4 +61,4 @@ Kiln itself now starts session turns, not only a person's reply (issues 49, 50 a
 
 ## Amendment (2026-12-10): a video for visible changes (#65)
 
-Kiln starts one turn itself for visual proof. When a turn succeeded, changed files people see (HTML, styles, components; tests and stories excluded) and saved no video, and the turn did not end on an open question, Kiln sends the session one message asking for a video of the change working. Once per task. The video is linked from the pull request under Evidence. This costs one extra, short turn for such tasks.
+Kiln starts one turn itself for visual proof. When a turn succeeded, changed files people see (HTML, styles, components; tests and stories excluded) and saved no video, and the turn did not end on an open question or a closed pull request, Kiln sends the session one message asking for a video of the change working. Once per task. The video is linked from the pull request under Evidence. This costs one extra, short turn for such tasks.

@@ -309,6 +309,32 @@ describe("session work items (ADR-021)", () => {
     expect(sessionOf(kiln, wi.id).videoAsked).toBeUndefined();
   });
 
+  it("asks for no video when the pull request was closed during the turn", async () => {
+    let closePr: (() => Promise<void>) | undefined;
+    const { kiln, harness, forge, start, say } = sessionKiln(async (ctx) => {
+      const dir = ctx.opts.cwd ? `${ctx.opts.cwd}/` : "";
+      ctx.emit({ type: "session", id: "claude-1" });
+      if (!ctx.opts.resume) {
+        await ctx.opts.sandbox.writeFile(`${dir}src/cart.js`, "export const total = () => 0;\n");
+        return { summary: "Fixed the total." };
+      }
+      await closePr!();
+      await ctx.opts.sandbox.writeFile(`${dir}index.html`, "<p>new</p>\n");
+      return { summary: "Changed the page." };
+    });
+    const wi = await start("the total is wrong");
+    await settled(kiln, wi.id);
+    const pr = kiln.workflow.get(wi.id)!.pr!;
+    closePr = async () => {
+      await forge.closePullRequest({ owner: "acme", name: "web" }, pr.number);
+      await kiln.workflow.onPullRequestClosed(pr.repo, pr.number);
+    };
+    await say("and the page");
+    await settled(kiln, wi.id, 2);
+    expect(harness.started).toHaveLength(2);
+    expect(sessionOf(kiln, wi.id).videoAsked).toBeUndefined();
+  });
+
   it("asks for a video once per task, and not after a failed turn or one that ended on its question", async () => {
     let turn = 0;
     const { kiln, harness, start, say } = sessionKiln(async (ctx) => {

@@ -220,7 +220,8 @@ function ConfigureSheet({ row, publicUrl, canAdmin, connectionsApi, githubApps, 
           )}
           {row.state === "error" && row.error && <div className="mt-1 text-xs text-amber-700 dark:text-amber-400">{row.error}</div>}
           {row.state === "env" && <p className="mt-2 text-muted-foreground">Configured with environment variables on the Kiln server. Change them there and restart the API.</p>}
-          {canAdmin && spec.connection && connectionsApi && (
+          {/* Configured with environment variables: the server already uses it, so there is nothing to connect here. */}
+          {canAdmin && spec.connection && connectionsApi && row.state !== "env" && (
             <div className="mt-3 flex gap-2">
               {connected ? (
                 <Button variant="outline" disabled={pending} onClick={() => void run(() => testConnect(spec.connection!))}>

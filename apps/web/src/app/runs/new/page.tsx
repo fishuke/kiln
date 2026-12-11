@@ -3,11 +3,12 @@ import Link from "next/link";
 import { ApiDown, PageHeader } from "@/components/kiln/ui";
 import { api, safe } from "@/lib/kiln";
 import { greeting } from "@/lib/format";
+import { studioShown } from "@/lib/studio/flag";
 import { NewRunComposer } from "./composer";
 
 export const metadata: Metadata = { title: "New Run" };
 
-type Me = { subject: string; name?: string; user?: { name?: string } };
+type Me = { subject: string; name?: string; user?: { name?: string }; features?: { studio?: boolean } };
 
 export default async function NewRun({ searchParams }: { searchParams: Promise<{ factory?: string }> }) {
   const { factory: chosen } = await searchParams;
@@ -55,7 +56,7 @@ export default async function NewRun({ searchParams }: { searchParams: Promise<{
             </Link>
           </p>
         ) : (
-          <NewRunComposer factories={factories.map((f) => ({ id: f.id, name: f.name, alias: f.alias }))} initialFactory={current!.id} />
+          <NewRunComposer factories={factories.map((f) => ({ id: f.id, name: f.name, alias: f.alias }))} initialFactory={current!.id} studioOn={studioShown(me)} />
         )}
       </div>
     </div>

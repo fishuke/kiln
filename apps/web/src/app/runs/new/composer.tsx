@@ -13,7 +13,8 @@ import { useStudioClient } from "@/components/studio/use-client";
 import { cn } from "@/lib/utils";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 
-export function NewRunComposer({ factories, initialFactory }: { factories: PickerFactory[]; initialFactory: string }) {
+/** `studioOn`: the server runs Studio, so the composer can start a Studio chat too. */
+export function NewRunComposer({ factories, initialFactory, studioOn = false }: { factories: PickerFactory[]; initialFactory: string; studioOn?: boolean }) {
   const router = useRouter();
   const [factory, setFactory] = useState(initialFactory);
   const [text, setText] = useState("");
@@ -66,7 +67,8 @@ export function NewRunComposer({ factories, initialFactory }: { factories: Picke
         }
         tools={
           <div className="flex items-center gap-1">
-            <div role="radiogroup" aria-label="Start a" className="flex rounded-md bg-muted p-0.5 text-xs font-medium">
+            {studioOn && (
+              <div role="radiogroup" aria-label="Start a" className="flex rounded-md bg-muted p-0.5 text-xs font-medium">
               {(["run", "studio"] as const).map((m) => (
                 <button
                   key={m}
@@ -79,7 +81,8 @@ export function NewRunComposer({ factories, initialFactory }: { factories: Picke
                   {m === "run" ? "Run" : "Studio chat"}
                 </button>
               ))}
-            </div>
+              </div>
+            )}
             {mode === "run" && <FactoryPicker factories={factories} value={factory} onChange={setFactory} />}
           </div>
         }

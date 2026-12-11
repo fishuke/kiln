@@ -113,4 +113,27 @@ describe("create factory wizard draft", () => {
     await waitFor(() => expect(push).toHaveBeenCalledWith("/f/storefront/dashboard"));
     expect(saved()).toBeNull();
   });
+
+  it("does not let a chat integration that is not connected be turned on", async () => {
+    saveDraft(localStorage, KEY, { ...base, step: 3, chat: [{ type: "slack", channels: [] }] }, Date.now());
+    render(<CreateWizard connections={[{ id: "discord", provider: "discord", status: "connected" }]} takenAliases={[]} templates={[]} team="team-1" user="user-1" />);
+    const slack = (await screen.findByLabelText("Use Slack")) as HTMLButtonElement;
+    // The draft picked Slack before leaving to connect it, but it did not get connected.
+    expect(slack.getAttribute("aria-checked")).toBe("false");
+    expect(slack.hasAttribute("disabled") || slack.getAttribute("aria-disabled") === "true" || slack.hasAttribute("data-disabled")).toBe(true);
+    const discord = screen.getByLabelText("Use Discord");
+    expect(discord.hasAttribute("disabled") || discord.getAttribute("aria-disabled") === "true" || discord.hasAttribute("data-disabled")).toBe(false);
+    await waitFor(() => expect(saved()?.chat).toEqual([]));
+  });
+
+  it("picks Jira only once it is connected, also when the server configures it", async () => {
+    saveDraft(localStorage, KEY, { ...base, step: 4 }, Date.now());
+    const { unmount } = wizard();
+    fireEvent.click(await screen.findByText("Jira"));
+    expect(screen.queryByLabelText("Pick Jira projects")).toBeNull();
+    unmount();
+    render(<CreateWizard connections={[{ id: "jira", provider: "jira", status: "connected", env: true }]} takenAliases={[]} templates={[]} team="team-1" user="user-1" />);
+    fireEvent.click(await screen.findByText("Jira"));
+    expect(await screen.findByLabelText("Pick Jira projects")).toBeTruthy();
+  });
 });

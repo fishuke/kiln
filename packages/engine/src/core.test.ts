@@ -390,7 +390,7 @@ describe("default runner image", () => {
     expect(kiln.mcp.builtins(team.id).find((b) => b.kiln_id === "grafana")).toMatchObject({ connected: true });
     await kiln.runs.execute({ factory: "webapp", sha, agent: "implement", prompt: "x", push: false });
     const grafana = (harness.started[1]!.mcpServers ?? []).find((s) => s.name === "grafana");
-    expect(grafana).toMatchObject({ command: "mcp-grafana", args: ["--disable-write"], env: { GRAFANA_URL: "https://grafana.acme.test", GRAFANA_SERVICE_ACCOUNT_TOKEN: "glsa_test" } });
+    expect(grafana).toMatchObject({ command: "mcp-grafana", args: ["--disable-write", "--usage-stats", "disabled"], env: { GRAFANA_URL: "https://grafana.acme.test", GRAFANA_SERVICE_ACCOUNT_TOKEN: "glsa_test" } });
     expect(egress[1]).toContain("grafana.acme.test");
     // And Jira, turned on too but without credentials, is left out
     expect((harness.started[1]!.mcpServers ?? []).map((s) => s.name)).not.toContain("jira");

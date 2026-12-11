@@ -10,6 +10,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { inboxCount, resolvedIds, type GateLike } from "@/lib/inbox-model";
 import { api, safe } from "@/lib/kiln";
 import { isAuthPage } from "@/lib/session";
+import { studioShown } from "@/lib/studio/flag";
 import { usageLabel } from "@/lib/usage";
 import "./globals.css";
 
@@ -43,7 +44,7 @@ async function shell() {
     : undefined;
   const team = me?.currentTeam ? { id: me.currentTeam.id, name: me.currentTeam.name } : undefined;
   const teams = (me?.teams ?? []).map((t) => ({ id: t.id, name: t.name }));
-  return { factories, inboxCount: inboxCount(inbox as GateLike[], items, resolvedIds(taskStates)), user, team, teams, usage: usage ? usageLabel(usage.limit) : undefined, appearance: me?.user?.appearance };
+  return { factories, inboxCount: inboxCount(inbox as GateLike[], items, resolvedIds(taskStates)), user, team, teams, usage: usage ? usageLabel(usage.limit) : undefined, studio: studioShown(me), appearance: me?.user?.appearance };
 }
 
 export default async function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
@@ -59,7 +60,7 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
         <TooltipProvider>
           {s ? (
             <div className="flex min-h-screen">
-              <Sidebar factories={s.factories} inboxCount={s.inboxCount} user={s.user} team={s.team} teams={s.teams} usage={s.usage} />
+              <Sidebar factories={s.factories} inboxCount={s.inboxCount} user={s.user} team={s.team} teams={s.teams} usage={s.usage} studio={s.studio} />
               <main className="min-w-0 flex-1">{children}</main>
               <AppearanceSync appearance={s.appearance} />
             </div>

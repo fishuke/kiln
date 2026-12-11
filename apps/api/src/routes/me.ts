@@ -3,6 +3,7 @@ import { avatarContentType, LINK_PROVIDERS, publicUser, type LinkProvider } from
 import { HttpError, type RouteContext } from "../app";
 import { readImage, serveObject } from "./platform-helpers";
 import * as PS from "./platform-schemas";
+import { studioAvailable } from "./studio";
 
 /** The signed-in user: profile, preferences, linked accounts and API keys. */
 export function meRoutes(ctx: RouteContext) {
@@ -24,6 +25,8 @@ export function meRoutes(ctx: RouteContext) {
       role: a.teamRole,
       serverAdmin: a.serverAdmin,
       factoryRoles: user ? kiln.teams.factoryRoles(user.id) : {},
+      // Optional parts of this server the web app shows only when they run.
+      features: { studio: studioAvailable(kiln) },
     });
   });
 

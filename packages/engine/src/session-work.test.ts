@@ -112,7 +112,29 @@ describe("session work items (ADR-021)", () => {
       .at(-1)!.activity.body;
     expect(response).toContain("Fixed the login.");
     expect(response).toContain(done.pr!.url);
-    expect(kiln.gates.list({ workItemId: wi.id, state: "open" })).toEqual([]);
+    // Nothing waits on a person but the review of the pull request.
+    expect(kiln.gates.list({ workItemId: wi.id, state: "open" }).map((g) => g.kind)).toEqual(["merge"]);
+  });
+
+  it("puts a finished turn's pull request in the requester's inbox for review, once, and again after a reply", async () => {
+    // Given a session whose turn ends with a pull request
+    const { kiln, start, say } = sessionKiln(edit);
+    const wi = await start();
+    const done = await waitFor(kiln, wi.id, ["handed_off"]);
+    // Then the task waits at one open review, with the pull request and Kiln's review page, in the requester's inbox
+    const open = () => kiln.gates.list({ workItemId: wi.id, state: "open" }).filter((g) => g.kind === "merge");
+    expect(open()).toHaveLength(1);
+    expect(open()[0]!.evidence.map((e) => e.url)).toEqual([done.pr!.url, kiln.link(`/review/${wi.id}`)]);
+    const item = kiln.inbox.all().find((i) => i.gateId === open()[0]!.id)!;
+    expect(item).toMatchObject({ kind: "pr_review", taskId: wi.id });
+    expect(item.recipients).toContain(done.requester);
+    // When the person replies and the next turn finishes, the old review is gone and one new one is open
+    const first = open()[0]!.id;
+    await say("also rename it");
+    await waitFor(kiln, wi.id, ["building"]);
+    await waitFor(kiln, wi.id, ["handed_off"]);
+    expect(open()).toHaveLength(1);
+    expect(open()[0]!.id).not.toBe(first);
   });
 
   it("stops with the reason, not ready for review, when the first turn fails and there is nothing to review", async () => {
@@ -301,6 +323,57 @@ describe("session work items (ADR-021)", () => {
     expect(body).toMatch(/## Evidence\n- Video: \[add-to-cart\.webm\]/);
   });
 
+  it("shows a before and after pair inline in the pull request, from the evidence branch, and uploads each picture once", async () => {
+    // Given a session whose agent saves a before and an after screenshot, a video and one picture too big to publish
+    const { kiln, forge, start, say } = sessionKiln(async (ctx) => {
+      const dir = ctx.opts.cwd ? `${ctx.opts.cwd}/` : "";
+      ctx.emit({ type: "session", id: "claude-1" });
+      await ctx.opts.sandbox.writeFile(`${dir}turn-${ctx.opts.resume ? "next" : "first"}.txt`, "x\n");
+      if (!ctx.opts.resume) {
+        await ctx.opts.sandbox.writeFile(`${dir}.kiln/artifacts/before-count.png`, "b".repeat(1500));
+        await ctx.opts.sandbox.writeFile(`${dir}.kiln/artifacts/after-count.png`, "a".repeat(1500));
+        await ctx.opts.sandbox.writeFile(`${dir}.kiln/artifacts/huge.png`, "h".repeat(5 * 1024 * 1024 + 1));
+        await ctx.opts.sandbox.writeFile(`${dir}.kiln/artifacts/count.webm`, "v".repeat(2000));
+      }
+      return { summary: "Fixed the count." };
+    });
+    const wi = await start("the count is wrong");
+    const done = await waitFor(kiln, wi.id, ["handed_off"]);
+    const body = () => forge.pulls.find((p) => p.number === done.pr!.number)!.body ?? "";
+    // Then the two pictures are on the evidence branch, not the pull request's, under the task
+    expect(forge.published.map((f) => [f.repo, f.branch, f.path.startsWith(`${wi.id}/`)])).toEqual([
+      ["acme/web", "kiln/evidence", true],
+      ["acme/web", "kiln/evidence", true],
+    ]);
+    // And the description shows them side by side; the video and the big picture stay links to Kiln
+    expect(body()).toMatch(/## Evidence\n\n\| Before \| After \|\n\| --- \| --- \|\n\| !\[before-count\.png\]\(https:\/\/forge\.test\/acme\/web\/blob\/kiln\/evidence\/.*\?raw=true\) \| !\[after-count\.png\]\(https:\/\/forge\.test\/.*\?raw=true\) \|/);
+    expect(body()).toMatch(/- Video: \[count\.webm\]\(http.*\/files\//);
+    expect(body()).toMatch(/- Screenshot: \[huge\.png\]\(http.*\/files\//);
+    // When the next turn rewrites the description, nothing is uploaded again
+    await say("rename it");
+    await waitFor(kiln, wi.id, ["building"]);
+    await waitFor(kiln, wi.id, ["handed_off"]);
+    expect(forge.published).toHaveLength(2);
+    expect(body()).toContain("| Before | After |");
+  });
+
+  it("keeps the links when the code host refuses the pictures, and still opens the pull request", async () => {
+    const { kiln, forge, start } = sessionKiln(async (ctx) => {
+      const dir = ctx.opts.cwd ? `${ctx.opts.cwd}/` : "";
+      ctx.emit({ type: "session", id: "claude-1" });
+      await ctx.opts.sandbox.writeFile(`${dir}fix.txt`, "x\n");
+      await ctx.opts.sandbox.writeFile(`${dir}.kiln/artifacts/after-count.png`, "a".repeat(1500));
+      return { summary: "Fixed the count." };
+    });
+    forge.publishFiles = async () => {
+      throw new Error("403 Resource not accessible by integration");
+    };
+    const wi = await start("the count is wrong");
+    const done = await waitFor(kiln, wi.id, ["handed_off"]);
+    expect(forge.pulls.find((p) => p.number === done.pr!.number)!.body).toMatch(/- Screenshot: \[after-count\.png\]\(http.*\/files\//);
+    expect(kiln.store.list<{ id: string; action: string }>("audit", (a) => a.action === "evidence.publish_failed")).toHaveLength(1);
+  });
+
   it("asks for no video when the change is not visible", async () => {
     const { kiln, harness, start } = sessionKiln(async (ctx) => {
       const dir = ctx.opts.cwd ? `${ctx.opts.cwd}/` : "";
@@ -415,6 +488,40 @@ describe("session work items (ADR-021)", () => {
     const gate = kiln.gates.list({ workItemId: wi.id, state: "open" })[0]!;
     expect(kiln.runs.awaitsAnswer(gate.id)).toBe(false);
     await kiln.gates.decide(gate.id, { decision: "answer", answer: "You pick", by: "linear", via: "web" });
+    for (let i = 0; i < 200 && harness.started.length < 2; i++) await new Promise((r) => setTimeout(r, 10));
+    expect(harness.started).toHaveLength(2);
+    expect(harness.started[1]!.prompt).toContain('Answer to your question "Which part?": You pick');
+  });
+
+  it("re-delivers a late answer that lands while the stopped run is still live", async () => {
+    // The race the earlier test skips by waiting for the run to end: here the answer arrives after stop is
+    // requested but before the dying turn returns, so the run is still live. The answer must not be lost.
+    let release: () => void = () => {};
+    const held = new Promise<void>((r) => (release = r));
+    const { kiln, harness, start } = sessionKiln(async (ctx) => {
+      if (ctx.opts.resume) return { summary: "continued" };
+      ctx.emit({ type: "session", id: "claude-1" });
+      // Stop flips signal.cancelled, but this turn stays live until the test releases it.
+      const stopped = (async () => {
+        while (!ctx.signal.cancelled) await new Promise((r) => setTimeout(r, 5));
+        await held;
+        return { summary: "stopped" };
+      })();
+      const asked = ctx.opts
+        .onQuestion!({ questions: [{ question: "Which part?", options: [{ label: "You pick" }] }] }, new AbortController().signal)
+        .then((a) => ({ summary: JSON.stringify(a) }));
+      return Promise.race([stopped, asked]);
+    });
+    const wi = await start("refactor a small part of the code");
+    for (let i = 0; i < 200 && !kiln.gates.list({ workItemId: wi.id, state: "open" }).length; i++) await new Promise((r) => setTimeout(r, 10));
+    const gate = kiln.gates.list({ workItemId: wi.id, state: "open" })[0]!;
+    await kiln.workflow.stopSession(wi.id, "linear");
+    const run = kiln.runs.list({ workItemId: wi.id })[0]!;
+    // The run is being stopped but has not ended: it no longer awaits the answer, so the answer is re-delivered.
+    expect(kiln.runs.isLive(run.id)).toBe(true);
+    expect(kiln.runs.awaitsAnswer(gate.id)).toBe(false);
+    await kiln.gates.decide(gate.id, { decision: "answer", answer: "You pick", by: "linear", via: "web" });
+    release();
     for (let i = 0; i < 200 && harness.started.length < 2; i++) await new Promise((r) => setTimeout(r, 10));
     expect(harness.started).toHaveLength(2);
     expect(harness.started[1]!.prompt).toContain('Answer to your question "Which part?": You pick');

@@ -118,6 +118,11 @@ export interface Forge {
   getIssue(repo: RepoRef, number: number): Promise<ForgeIssue | undefined>;
   /** Read every file under `dir` at `ref`: how definition trees are pulled from config repos. */
   readTree(repo: RepoRef, ref?: string, dir?: string): Promise<Record<string, string>>;
+  /**
+   * Write files to a branch without a checkout, in one commit (the branch is created when it is missing), and return
+   * for each a URL the forge shows to anyone who can read the repository: how screenshots get into a pull request.
+   */
+  publishFiles?(repo: RepoRef, input: { branch: string; message: string; files: { path: string; content: Uint8Array }[] }): Promise<{ path: string; url: string }[]>;
   /** Create a repository label if it is missing (routing labels such as factory:<alias>). */
   ensureLabel?(repo: RepoRef, name: string, opts?: { color?: string; description?: string }): Promise<void>;
   deleteLabel?(repo: RepoRef, name: string): Promise<void>;
@@ -230,6 +235,15 @@ export class FakeForge implements Forge {
       join(this.root, "forge.json"),
       JSON.stringify({ pulls: this.pulls, issues: this.issues, comments: this.comments, counters: [...this.counters] }),
     );
+  }
+
+  /** Files written with `publishFiles`, newest last. */
+  readonly published: { repo: string; branch: string; path: string; bytes: number }[] = [];
+
+  async publishFiles(repo: RepoRef, input: { branch: string; message: string; files: { path: string; content: Uint8Array }[] }) {
+    const key = `${repo.owner}/${repo.name}`;
+    for (const f of input.files) this.published.push({ repo: key, branch: input.branch, path: f.path, bytes: f.content.byteLength });
+    return input.files.map((f) => ({ path: f.path, url: `https://forge.test/${key}/blob/${input.branch}/${f.path}?raw=true` }));
   }
 
   hasRepo(repo: RepoRef) {
@@ -635,6 +649,25 @@ export class GitHubForge implements Forge {
     if (res.status === 404) return undefined as T;
     if (!res.ok) throw new ForgeHttpError(res.status, `GitHub ${method} ${path} returned ${res.status}: ${await res.text()}`);
     return (res.status === 204 ? undefined : await res.json()) as T;
+  }
+
+  async publishFiles(repo: RepoRef, input: { branch: string; message: string; files: { path: string; content: Uint8Array }[] }) {
+    const base = `/repos/${repo.owner}/${repo.name}/git`;
+    const tip = (await this.api<{ object?: { sha?: string } } | undefined>("GET", `${base}/ref/heads/${input.branch}`))?.object?.sha;
+    const parentTree = tip ? (await this.api<{ tree?: { sha?: string } } | undefined>("GET", `${base}/commits/${tip}`))?.tree?.sha : undefined;
+    const entries: { path: string; mode: string; type: string; sha: string }[] = [];
+    for (const f of input.files) {
+      const blob = await this.api<{ sha: string }>("POST", `${base}/blobs`, { content: Buffer.from(f.content).toString("base64"), encoding: "base64" });
+      entries.push({ path: f.path, mode: "100644", type: "blob", sha: blob.sha });
+    }
+    const tree = await this.api<{ sha: string }>("POST", `${base}/trees`, { ...(parentTree ? { base_tree: parentTree } : {}), tree: entries });
+    // A new branch starts from a commit of its own: it shares nothing with the code.
+    const commit = await this.api<{ sha: string }>("POST", `${base}/commits`, { message: input.message, tree: tree.sha, parents: tip ? [tip] : [] });
+    if (tip) await this.api("PATCH", `${base}/refs/heads/${input.branch}`, { sha: commit.sha });
+    else await this.api("POST", `${base}/refs`, { ref: `refs/heads/${input.branch}`, sha: commit.sha });
+    // Pinned to the commit, so the picture a description shows never changes.
+    const path = (p: string) => p.split("/").map(encodeURIComponent).join("/");
+    return input.files.map((f) => ({ path: f.path, url: `${this.hosts().web}/${repo.owner}/${repo.name}/blob/${commit.sha}/${path(f.path)}?raw=true` }));
   }
 
   private pr(repo: RepoRef, p: Record<string, any>): PullRequest {

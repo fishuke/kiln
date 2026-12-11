@@ -161,7 +161,7 @@ export const BROWSER_INSTRUCTIONS = [
   "You have a browser (the `browser` MCP server). Use it to check UI changes the way a person would.",
   `- For each acceptance criterion you can show in the UI, record a video: browser_start_video, then browser_video_show_actions so clicks and typing are annotated, browser_video_chapter with the criterion's id (AC1, AC2 …) before each part, and browser_stop_video when done.`,
   "- Take a screenshot (browser_take_screenshot) of the final state of each change.",
-  "- When you fix something a person can see, show it before and after: before you change code, take a screenshot of the problem with `filename: \"before-<what>.png\"`, and after the fix the same view as `after-<what>.png`. Kiln shows the pair side by side.",
+  "- When you fix something a person can see, show it before and after: before you change code, take a screenshot of the problem with `filename: \"before-<what>.png\"`, and after the fix the same view as `after-<what>.png`. Do exactly the same steps before both (the same clicks, the same input), so the only difference between the two is your fix: the before picture must show the wrong result and the after picture the right one. Capture the part of the page that changed (pass its element to browser_take_screenshot), not a mostly empty page, so the difference is readable when small. Kiln shows the pair side by side.",
   `- Files land in \`${BROWSER_OUT}/\`. Kiln attaches them to the run and the pull request.`,
 ].join("\n");
 

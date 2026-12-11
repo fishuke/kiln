@@ -23,6 +23,8 @@ export type ReviewModel = {
   pr?: { repo: string; number: number; url: string; additions?: number; deletions?: number; changedFiles?: number; mergedAt?: string; closedAt?: string };
   prs?: { repo: string; number: number; url: string; mergedAt?: string; closedAt?: string }[];
   wrong?: string;
+  /** The pull request description the agent wrote (why, what, how it was checked), as Markdown. */
+  description?: string;
   proof: Proof;
   checks: CheckLine[];
   /** What the verify agent said its proof does not cover. */
@@ -132,6 +134,7 @@ export function buildReviewModel(wi: ReviewWorkItemLike): ReviewModel {
   if (wi.review) checks.push({ ok: wi.review.verdict === "accepted", text: wi.review.verdict === "accepted" ? "Review agent accepted" : `Review agent: ${wi.review.verdict}` });
   const last = runs.at(-1);
   const checked = parsePrs(wi);
+  const described = newestFirst.map((r) => asRecord(asRecord(r.result)?.pr)?.body).find((b): b is string => typeof b === "string" && b.trim().length > 0);
   return {
     id: wi.id,
     title: wi.title,
@@ -140,6 +143,7 @@ export function buildReviewModel(wi: ReviewWorkItemLike): ReviewModel {
     ...(checked.pr && wi.pr ? { pr: wi.pr } : {}),
     ...(checked.prs ? { prs: checked.prs } : {}),
     wrong: wi.triage?.summary,
+    ...(described ? { description: described.trim() } : {}),
     proof,
     checks,
     limits: typeof result?.notes === "string" ? result.notes : undefined,

@@ -64,6 +64,19 @@ describe("buildReviewModel", () => {
     ],
   };
 
+  it("shows the pull request description the agent wrote, from the newest run that has one", () => {
+    const withPr = {
+      ...wi,
+      runs: [
+        run("s1", "implement", "2026-11-09T15:06:00Z", "2026-11-09T15:09:00Z", { result: { pr: { title: "Fix", body: "## Why\nOld." } } }),
+        run("s2", "implement", "2026-11-09T15:10:00Z", "2026-11-09T15:12:00Z", { result: { pr: { title: "Fix", body: "## Why\nThe total skipped a line.\n\n## Verification\n- tests pass" } } }),
+        run("s3", "implement", "2026-11-09T15:13:00Z", "2026-11-09T15:14:00Z", { result: { changedFiles: [] } }),
+      ],
+    };
+    expect(buildReviewModel(withPr).description).toBe("## Why\nThe total skipped a line.\n\n## Verification\n- tests pass");
+    expect(buildReviewModel(wi).description).toBeUndefined();
+  });
+
   it("takes proof from the latest run with media and lists steps in time order", () => {
     const m = buildReviewModel(wi);
     expect(m.proof.before?.url).toBe("/files/runs/r3/before_x.png");

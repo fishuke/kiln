@@ -1683,6 +1683,8 @@ export class Workflow {
       : await this.sessionBrief(wi, first ? undefined : { author: s.pending.map((m) => m.by).join(", "), text: messages }, first ? this.briefing(wi) : cold);
     const prompt = brief.prompt;
     wi.session = { ...s, turns: s.turns + 1, pending: [], prAttempts: 0, prRetryAt: undefined };
+    // The review of the last turn's work is out of date once the session works again.
+    for (const g of this.k.gates.list({ workItemId: wi.id, state: "open" })) if (g.kind === "merge") this.k.store.put(C.gates, { ...g, state: "expired", decidedBy: "kiln:revision" });
     wi.blockedReason = undefined;
     if (wi.state !== "building") wi = this.move(wi, "building", first ? "session started" : "session continued");
     else this.save(wi);
@@ -1737,7 +1739,22 @@ export class Workflow {
     this.move(now, "handed_off", stopped ? "turn stopped" : "turn finished");
     // Its pull request was closed during the turn: the session needs a person, not a merge.
     if (this.closedPrs(now).length) this.parkClosed(now.id);
-    return (this.get(wi.id) as Item).session?.pending.length ? "continue" : "done";
+    const after = this.get(wi.id) as Item;
+    if (after.session?.pending.length) return "continue";
+    // The work is ready for a person: the pull request goes to the requester's inbox, with Kiln's review page.
+    if (run.status === "succeeded" && after.state === "handed_off" && after.pr)
+      await this.k.gates.open({
+        workItem: after,
+        kind: "merge",
+        name: "merge",
+        title: `Review "${after.title}"`,
+        question: `${run.summary?.trim() ? `${run.summary.trim()}\n\n` : ""}Review the changes, then merge ${after.pr.url}.`,
+        evidence: [
+          { label: "Pull request", url: after.pr.url },
+          { label: "Review in Kiln", url: this.k.link(`/review/${after.id}`) },
+        ],
+      });
+    return "done";
   }
 
   /**

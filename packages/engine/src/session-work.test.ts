@@ -112,7 +112,29 @@ describe("session work items (ADR-021)", () => {
       .at(-1)!.activity.body;
     expect(response).toContain("Fixed the login.");
     expect(response).toContain(done.pr!.url);
-    expect(kiln.gates.list({ workItemId: wi.id, state: "open" })).toEqual([]);
+    // Nothing waits on a person but the review of the pull request.
+    expect(kiln.gates.list({ workItemId: wi.id, state: "open" }).map((g) => g.kind)).toEqual(["merge"]);
+  });
+
+  it("puts a finished turn's pull request in the requester's inbox for review, once, and again after a reply", async () => {
+    // Given a session whose turn ends with a pull request
+    const { kiln, start, say } = sessionKiln(edit);
+    const wi = await start();
+    const done = await waitFor(kiln, wi.id, ["handed_off"]);
+    // Then the task waits at one open review, with the pull request and Kiln's review page, in the requester's inbox
+    const open = () => kiln.gates.list({ workItemId: wi.id, state: "open" }).filter((g) => g.kind === "merge");
+    expect(open()).toHaveLength(1);
+    expect(open()[0]!.evidence.map((e) => e.url)).toEqual([done.pr!.url, kiln.link(`/review/${wi.id}`)]);
+    const item = kiln.inbox.all().find((i) => i.gateId === open()[0]!.id)!;
+    expect(item).toMatchObject({ kind: "pr_review", taskId: wi.id });
+    expect(item.recipients).toContain(done.requester);
+    // When the person replies and the next turn finishes, the old review is gone and one new one is open
+    const first = open()[0]!.id;
+    await say("also rename it");
+    await waitFor(kiln, wi.id, ["building"]);
+    await waitFor(kiln, wi.id, ["handed_off"]);
+    expect(open()).toHaveLength(1);
+    expect(open()[0]!.id).not.toBe(first);
   });
 
   it("stops with the reason, not ready for review, when the first turn fails and there is nothing to review", async () => {

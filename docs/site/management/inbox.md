@@ -39,7 +39,8 @@ Kiln acts as your own GitHub account, never as the Kiln app (agents never approv
 A task with a pull request also has a page of its own at `/review/<task id>`; the run page links to it with **Review**. It answers "what happened, and can I approve it" before you read any chat:
 
 - **What was wrong**: the triage summary.
-- **Proof**: one before/after image pair (or one image) and one video, taken from the latest run that attached any. Click an image to compare the pair at full size. Everything else is behind **Show N more**.
+- **What changed**: the pull request description the agent wrote (why, what, how it was checked), from the newest run that has one.
+- **Proof**: one before/after image pair (or one image) and one video, taken from the latest run that attached any. The small images show the whole screenshot from its top-left corner. Click an image to compare the pair at full size. Everything else is behind **Show N more**.
 - **Checks**: the verify agent's test lines and the review agent's verdict. **Limits of the proof** shows what the verify agent said its proof does not cover.
 - **Review notes**: the review agent's findings, three at a time.
 - **Changes**: the same diff and review as the inbox pane.

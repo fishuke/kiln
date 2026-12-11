@@ -25,7 +25,7 @@ export const BUILTIN_MCP_SERVERS: Record<BuiltinMcp, ServerShape & { description
   grafana: {
     description: "Grafana dashboards, logs, metrics and traces (read-only)",
     command: "mcp-grafana",
-    args: ["--disable-write"],
+    args: ["--disable-write", "--usage-stats", "disabled"],
     env: { GRAFANA_URL: "{{GRAFANA_URL}}", GRAFANA_SERVICE_ACCOUNT_TOKEN: "{{GRAFANA_SERVICE_ACCOUNT_TOKEN}}" },
   },
 };

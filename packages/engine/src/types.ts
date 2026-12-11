@@ -115,6 +115,8 @@ export type WorkItem = {
   specRetry?: { ignoreGates: string[]; messagesFrom: number; model?: string };
   branch?: string;
   /** The first of `prs`, kept for older readers (ADR-020). Write through `upsertPr`. */
+  /** Where the code host shows the task's screenshots: the URL of each one Kiln published, by artifact key. */
+  evidenceUrls?: Record<string, string>;
   pr?: PullRequestRef;
   /** The first of `previews`, kept for older readers (ADR-020). */
   previewUrl?: string;

@@ -15,7 +15,7 @@ import { fileUrl } from "./media";
 import { reportedPullRequest } from "./runs";
 import { SESSION_INSTRUCTIONS, sessionPrompt, uploadUrls } from "./session-prompt";
 import { routeSession } from "./session-routing";
-import { C, newId, type ForemanEvent, type Attachment, type ExecutionOverrides, type Gate, type Run, type RunMode, type Source, type WorkItem, type WorkItemState } from "./types";
+import { C, newId, type Artifact, type ForemanEvent, type Attachment, type ExecutionOverrides, type Gate, type Run, type RunMode, type Source, type WorkItem, type WorkItemState } from "./types";
 
 export type StageKind = "triage" | "spec" | "build" | "verify" | "review" | "preview" | "handoff" | "custom" | "blueprint";
 export type PlanStage = PipelineStage & { kind: StageKind };
@@ -57,6 +57,10 @@ const STAGE_RETRY_MS = [1, 2, 5, 10, 20, 30].map((m) => m * 60_000);
 const RESTART_RESUMES = 2;
 /** Waits before Kiln tries again to open a session's pull request (1, 5, 15 minutes); past the last one it stops. */
 const SESSION_PR_RETRY_MS = [1, 5, 15].map((m) => m * 60_000);
+/** Screenshots a pull request shows inline live on this branch of its repository, never on the pull request's own. */
+const EVIDENCE_BRANCH = "kiln/evidence";
+const EVIDENCE_MAX_BYTES = 5 * 1024 * 1024;
+const EVIDENCE_MAX_FILES = 8;
 /** Agent-foreman events that show the task moved on since the last restart (ADR-025). */
 const RESTART_RESETS: ForemanEvent["type"][] = ["run_finished", "message", "gate_decided", "ci"];
 
@@ -1358,12 +1362,69 @@ export class Workflow {
 
   /** Screenshots and videos the work item's runs saved (computer use, Playwright), linked from the pull request. */
   private evidenceLines(wi: Item): string[] {
+    const media = this.evidenceMedia(wi);
+    if (!media.length) return [];
+    const shown = (a: Artifact) => (a.kind === "image" ? wi.evidenceUrls?.[a.key!] : undefined);
+    const link = (a: Artifact) => `- ${a.kind === "video" ? "Video" : "Screenshot"}: [${a.name}](${this.k.link(`/files/${a.key}`)})`;
+    const inline = media.filter(shown);
+    // A before and after pair, named as the review page pairs them, goes side by side.
+    const before = inline.find((a) => /before/i.test(a.name));
+    const after = before ? inline.find((a) => a !== before && a.name.toLowerCase() === before.name.toLowerCase().replace("before", "after")) : undefined;
+    const pair = before && after ? ["", "| Before | After |", "| --- | --- |", `| ![${before.name}](${shown(before)}) | ![${after.name}](${shown(after)}) |`] : [];
+    const single = inline.filter((a) => !(pair.length && (a === before || a === after))).flatMap((a) => ["", `![${a.name}](${shown(a)})`]);
+    const links = media.filter((a) => !shown(a)).map(link);
+    return ["", "## Evidence", ...pair, ...single, ...(links.length && (pair.length || single.length) ? [""] : []), ...links];
+  }
+
+  /** The images and videos the task's runs saved. A kept sandbox hands the same file to every turn: the newest of a name counts. */
+  private evidenceMedia(wi: Item): Artifact[] {
     const media = this.k.runs
       .list({ workItemId: wi.id })
+      .sort((a, b) => a.startedAt.localeCompare(b.startedAt))
       .flatMap((r) => r.artifacts)
       .filter((a) => (a.kind === "image" || a.kind === "video") && a.key);
-    const unique = media.filter((a, i) => media.findIndex((b) => b.key === a.key) === i);
-    return unique.length ? ["", "## Evidence", ...unique.map((a) => `- ${a.kind === "video" ? "Video" : "Screenshot"}: [${a.name}](${this.k.link(`/files/${a.key}`)})`)] : [];
+    return media.filter((a, i) => media.findLastIndex((b) => b.name === a.name) === i);
+  }
+
+  /**
+   * Puts the task's screenshots where the code host can show them: on the `kiln/evidence` branch of the pull
+   * request's repository, each once. A forge that cannot, a large file or a failed upload keeps the link to Kiln.
+   */
+  private async publishEvidence(wi: Item, repo: RepoRef | undefined) {
+    const forge = repo ? this.forgeOf(repo) : undefined;
+    if (!repo || !forge?.publishFiles) return;
+    const fresh = this.evidenceMedia(wi)
+      .filter((a) => a.kind === "image" && !wi.evidenceUrls?.[a.key!])
+      .slice(0, EVIDENCE_MAX_FILES - Object.keys(wi.evidenceUrls ?? {}).length);
+    const files: { key: string; path: string; content: Uint8Array }[] = [];
+    // The same picture from an earlier turn (same name and size) is already there: its address is reused.
+    const earlier = this.k.runs.list({ workItemId: wi.id }).flatMap((r) => r.artifacts);
+    const reused: Record<string, string> = {};
+    for (const a of fresh) {
+      const twin = earlier.find((b) => b.key && b.key !== a.key && b.name === a.name && b.size === a.size && wi.evidenceUrls?.[b.key]);
+      if (twin) {
+        reused[a.key!] = wi.evidenceUrls![twin.key!]!;
+        continue;
+      }
+      const content = await this.k.objects.get(a.key!).catch(() => undefined);
+      if (content && content.byteLength <= EVIDENCE_MAX_BYTES) files.push({ key: a.key!, path: `${wi.id}/${a.key!.replace(/^runs\//, "").replaceAll("/", "-")}`, content });
+    }
+    if (Object.keys(reused).length) {
+      const now = this.get(wi.id) ?? wi;
+      now.evidenceUrls = { ...now.evidenceUrls, ...reused };
+      this.save(now);
+      wi.evidenceUrls = now.evidenceUrls;
+    }
+    if (!files.length) return;
+    try {
+      const urls = await forge.publishFiles(repo, { branch: EVIDENCE_BRANCH, message: `Evidence for ${wi.id}: ${wi.title}`.slice(0, 200), files: files.map(({ path, content }) => ({ path, content })) });
+      const now = this.get(wi.id) ?? wi;
+      now.evidenceUrls = { ...now.evidenceUrls, ...Object.fromEntries(files.flatMap((f) => (urls.find((u) => u.path === f.path) ? [[f.key, urls.find((u) => u.path === f.path)!.url]] : []))) };
+      this.save(now);
+      wi.evidenceUrls = now.evidenceUrls;
+    } catch (err) {
+      this.k.audit("kiln", "evidence.publish_failed", wi.id, { repo: `${repo.owner}/${repo.name}`, error: err instanceof Error ? err.message.slice(0, 300) : String(err) });
+    }
   }
 
   /** The title and description the latest implement run reported for the pull request, if any. */
@@ -1408,6 +1469,7 @@ export class Workflow {
   private async updatePrBodies(wi: Item) {
     for (const p of wi.prs ?? []) {
       const repo = this.repoByKey(wi, p.repo);
+      if (repo) await this.publishEvidence(wi, repo);
       if (repo) await this.forgeOf(repo).updatePullRequest(repo, p.number, { body: this.prBody(wi, p.repo) }).catch(() => undefined);
     }
   }
@@ -1466,6 +1528,7 @@ export class Workflow {
   private async ensureOnePullRequest(wi: Item, repo: ReturnType<Workflow["repoOf"]>, draft: boolean, fail?: (message: string) => void) {
     const key = `${repo.owner}/${repo.name}`;
     const alias = this.resolved(wi).factory.alias ?? wi.factory;
+    await this.publishEvidence(wi, repo);
     const body = this.prBody(wi, key);
     const title = this.agentPullRequest(wi)?.title;
     const branch = this.branch(wi);

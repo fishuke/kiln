@@ -10,6 +10,10 @@ ARG PLAYWRIGHT_MCP_VERSION=0.0.83
 ARG SIGNOZ_MCP_VERSION=0.15.0
 ARG SIGNOZ_MCP_SHA256_AMD64=9b0ac2e11a84f71b35590bf128ebad607286649a7e23e0bd6bcb9c6f9a3457ce
 ARG SIGNOZ_MCP_SHA256_ARM64=fd31faf102993f471e02c43e52bc69a956490c5beadfc5bb0b87710edbb1e5e4
+# Grafana's MCP server for the built-in `grafana` server (stdio, configured by GRAFANA_URL and GRAFANA_SERVICE_ACCOUNT_TOKEN).
+ARG GRAFANA_MCP_VERSION=0.17.1
+ARG GRAFANA_MCP_SHA256_AMD64=d6c2db06c16177eef6d24b7d53b5515f0e1c9fd209317a9ed867884598c763b3
+ARG GRAFANA_MCP_SHA256_ARM64=5719e72b9faa65874d271332a6db63d1fae08e2443fe65ee3ab765f785b73bbe
 # Node 24 LTS: repositories that require Node >=24 install and test as they do in their own CI, and
 # Node 22 projects run on it too. The base image's Node 22.20 is older than corepack 0.36 supports
 # (^22.22.2 || ^24.15.0) and its fetch cannot use HTTPS_PROXY (NODE_USE_ENV_PROXY), so corepack could
@@ -32,6 +36,12 @@ RUN arch="$(dpkg --print-architecture)" \
   && echo "$sum  /tmp/signoz-mcp.tgz" | sha256sum -c - \
   && tar -xzf /tmp/signoz-mcp.tgz -C /tmp && install -m 0755 "/tmp/signoz-mcp-server_linux_${arch}/bin/signoz-mcp-server" /usr/local/bin/ \
   && rm -rf /tmp/signoz-mcp*
+RUN arch="$(dpkg --print-architecture)" && garch="$([ "$arch" = arm64 ] && echo arm64 || echo x86_64)" \
+  && sum="$([ "$arch" = arm64 ] && echo "$GRAFANA_MCP_SHA256_ARM64" || echo "$GRAFANA_MCP_SHA256_AMD64")" \
+  && curl -fsSL -o /tmp/grafana-mcp.tgz "https://github.com/grafana/mcp-grafana/releases/download/v${GRAFANA_MCP_VERSION}/mcp-grafana_Linux_${garch}.tar.gz" \
+  && echo "$sum  /tmp/grafana-mcp.tgz" | sha256sum -c - \
+  && mkdir /tmp/grafana-mcp && tar -xzf /tmp/grafana-mcp.tgz -C /tmp/grafana-mcp && install -m 0755 /tmp/grafana-mcp/mcp-grafana /usr/local/bin/ \
+  && rm -rf /tmp/grafana-mcp* && mcp-grafana --version
 RUN npm install -g corepack@${COREPACK_VERSION} && corepack enable \
   && npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} @openai/codex@${CODEX_VERSION} opencode-ai@${OPENCODE_VERSION} @playwright/mcp@${PLAYWRIGHT_MCP_VERSION} \
   && cd "$(npm root -g)/@playwright/mcp" && npx --no-install playwright install chromium \

@@ -105,6 +105,21 @@ These servers can be referenced by id without registering them. They are listed 
 | `jira` | `mcp-atlassian` | `JIRA_BASE_URL`, `JIRA_EMAIL`, `JIRA_API_TOKEN` |
 | `github` | GitHub's hosted MCP | `GITHUB_MCP_TOKEN` (use a read-mostly token; agents never get merge rights) |
 | `discord` | `mcp-discord` | `DISCORD_BOT_TOKEN` |
+| `grafana` | `mcp-grafana`, in the runner image, with its write tools off | `GRAFANA_URL`, `GRAFANA_SERVICE_ACCOUNT_TOKEN` (a Viewer service account token) |
+
+An agent gets a built-in server in one of three ways:
+
+- The agent lists it: `mcpServers: [grafana]` in its `agent.md`.
+- The factory lists it for every agent: `agentDefaults: { mcpServers: [grafana] }` in `factory.yaml`.
+- The platform turns it on for everyone: `KILN_DEFAULT_MCPS=grafana` on the server gives every agent of every factory each listed server that is connected. No factory changes.
+
+#### Grafana for every factory
+
+1. In Grafana, create a service account with the Viewer role and a token for it.
+2. Give Kiln the address and the token. For every team: set `KILN_SECRET_GRAFANA_URL` and `KILN_SECRET_GRAFANA_SERVICE_ACCOUNT_TOKEN` on the server. For one team: add the secrets `GRAFANA_URL` and `GRAFANA_SERVICE_ACCOUNT_TOKEN` under **Secrets**.
+3. Set `KILN_DEFAULT_MCPS=grafana` on the server, or list `grafana` in a factory.
+
+The Grafana host joins each run's egress list by itself. The sandbox egress proxy must be able to reach that host. Agents can read dashboards, logs (Loki), metrics (Prometheus) and whatever else the token's role allows; they cannot change Grafana.
 
 Every run also gets the Kiln MCP server with its own run token.
 

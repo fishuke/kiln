@@ -420,6 +420,40 @@ describe("session work items (ADR-021)", () => {
     expect(harness.started[1]!.prompt).toContain('Answer to your question "Which part?": You pick');
   });
 
+  it("re-delivers a late answer that lands while the stopped run is still live", async () => {
+    // The race the earlier test skips by waiting for the run to end: here the answer arrives after stop is
+    // requested but before the dying turn returns, so the run is still live. The answer must not be lost.
+    let release: () => void = () => {};
+    const held = new Promise<void>((r) => (release = r));
+    const { kiln, harness, start } = sessionKiln(async (ctx) => {
+      if (ctx.opts.resume) return { summary: "continued" };
+      ctx.emit({ type: "session", id: "claude-1" });
+      // Stop flips signal.cancelled, but this turn stays live until the test releases it.
+      const stopped = (async () => {
+        while (!ctx.signal.cancelled) await new Promise((r) => setTimeout(r, 5));
+        await held;
+        return { summary: "stopped" };
+      })();
+      const asked = ctx.opts
+        .onQuestion!({ questions: [{ question: "Which part?", options: [{ label: "You pick" }] }] }, new AbortController().signal)
+        .then((a) => ({ summary: JSON.stringify(a) }));
+      return Promise.race([stopped, asked]);
+    });
+    const wi = await start("refactor a small part of the code");
+    for (let i = 0; i < 200 && !kiln.gates.list({ workItemId: wi.id, state: "open" }).length; i++) await new Promise((r) => setTimeout(r, 10));
+    const gate = kiln.gates.list({ workItemId: wi.id, state: "open" })[0]!;
+    await kiln.workflow.stopSession(wi.id, "linear");
+    const run = kiln.runs.list({ workItemId: wi.id })[0]!;
+    // The run is being stopped but has not ended: it no longer awaits the answer, so the answer is re-delivered.
+    expect(kiln.runs.isLive(run.id)).toBe(true);
+    expect(kiln.runs.awaitsAnswer(gate.id)).toBe(false);
+    await kiln.gates.decide(gate.id, { decision: "answer", answer: "You pick", by: "linear", via: "web" });
+    release();
+    for (let i = 0; i < 200 && harness.started.length < 2; i++) await new Promise((r) => setTimeout(r, 10));
+    expect(harness.started).toHaveLength(2);
+    expect(harness.started[1]!.prompt).toContain('Answer to your question "Which part?": You pick');
+  });
+
   it("stops the running turn on stop", async () => {
     const { kiln, linear, start, say } = sessionKiln(async (ctx) => {
       await ctx.nextSteer(5000);

@@ -1577,18 +1577,22 @@ export class RunService {
     const waitMs = (this.k.options.questionWaitMinutes ?? QUESTION_WAIT_MINUTES) * 60_000;
     // The cap is measured on the injected clock, checked as often as the run limits.
     const deadline = this.k.clock.now().getTime() + waitMs;
-    let aborted = signal.aborted;
+    let aborted = signal.aborted || this.k.stopping.has(run.id);
     let timer: ReturnType<typeof setInterval> | undefined;
-    const decided = aborted
+    let decided = aborted
       ? undefined
       : await new Promise<Gate | undefined>((resolve) => {
           signal.addEventListener("abort", () => ((aborted = true), resolve(undefined)), { once: true });
-          timer = setInterval(() => this.k.clock.now().getTime() >= deadline && resolve(undefined), this.k.options.runWatchdogMs ?? 15_000);
+          // End the wait when the run's time runs out or a stop is requested, even if the harness has not aborted the signal yet.
+          timer = setInterval(() => (this.k.clock.now().getTime() >= deadline || this.k.stopping.has(run.id)) && resolve(undefined), this.k.options.runWatchdogMs ?? 15_000);
           timer.unref?.();
           // The same cap in real time, so GateService drops its waiter too.
           void this.k.gates.wait(gate.id, waitMs).then(resolve);
         });
     clearInterval(timer);
+    // A stop can race an answer in: when the run is being stopped, drop the answer in this dying turn so it cannot
+    // swallow it. awaitsAnswer is false for a stopping run, so Workflow.onGateDecided re-delivers it as the next turn.
+    if (this.k.stopping.has(run.id)) ((aborted = true), (decided = undefined));
     this.asking.delete(gate.id);
     resumed?.();
     if (!decided || decided.state === "open")
@@ -1601,10 +1605,10 @@ export class RunService {
     return { answers: { [q.question]: decided.answer ?? "" } };
   }
 
-  /** Whether a live run is waiting for this question gate's answer; once it is not, the answer has to reach the agent another way. */
+  /** Whether a live run that is not being stopped is waiting for this question gate's answer; once it is not, the answer has to reach the agent another way. */
   awaitsAnswer(gateId: string): boolean {
     const runId = this.asking.get(gateId);
-    return runId !== undefined && this.live.has(runId) && !this.ending.has(runId);
+    return runId !== undefined && this.live.has(runId) && !this.ending.has(runId) && !this.k.stopping.has(runId);
   }
 
   async steer(runId: string, text: string, by: string) {

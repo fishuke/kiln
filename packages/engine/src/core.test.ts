@@ -368,6 +368,34 @@ describe("default runner image", () => {
     expect(egress[0]).not.toContain("api.githubcopilot.com");
   });
 
+  it("gives every agent the built-in servers the platform turned on, once their credentials exist", async () => {
+    // Given a platform that turned Grafana on for everyone (KILN_DEFAULT_MCPS=grafana) and a factory that lists no servers
+    const egress: string[][] = [];
+    const local = new FakeSandboxProvider();
+    const recording: SandboxProvider = {
+      name: "docker",
+      create: (spec) => (egress.push(spec.runner.egress ?? []), local.create({ ...spec, runner: { ...spec.runner, backend: "docker" } })),
+      resume: (ref, spec, store) => local.resume(ref, spec, store),
+    };
+    const harness = new FakeHarness(async () => ({ summary: "done" }));
+    const { kiln } = createTestKiln({ sandboxes: { docker: recording }, defaultBackend: "docker", harness: () => harness, defaultMcps: ["grafana", "jira"] });
+    const team = kiln.teams.ensureDefaultTeam();
+    const sha = kiln.defs.require("webapp").appliedSha!;
+    // When Grafana has no credentials yet, a run gets no Grafana server
+    await kiln.runs.execute({ factory: "webapp", sha, agent: "implement", prompt: "x", push: false });
+    expect((harness.started[0]!.mcpServers ?? []).map((s) => s.name)).not.toContain("grafana");
+    // When the URL and a read-only token exist, every run gets it: read-only, and its host is reachable
+    kiln.vault.set({ scope: "team", owner: team.id, name: "GRAFANA_URL", value: "https://grafana.acme.test" }, "a");
+    kiln.vault.set({ scope: "team", owner: team.id, name: "GRAFANA_SERVICE_ACCOUNT_TOKEN", value: "glsa_test" }, "a");
+    expect(kiln.mcp.builtins(team.id).find((b) => b.kiln_id === "grafana")).toMatchObject({ connected: true });
+    await kiln.runs.execute({ factory: "webapp", sha, agent: "implement", prompt: "x", push: false });
+    const grafana = (harness.started[1]!.mcpServers ?? []).find((s) => s.name === "grafana");
+    expect(grafana).toMatchObject({ command: "mcp-grafana", args: ["--disable-write"], env: { GRAFANA_URL: "https://grafana.acme.test", GRAFANA_SERVICE_ACCOUNT_TOKEN: "glsa_test" } });
+    expect(egress[1]).toContain("grafana.acme.test");
+    // And Jira, turned on too but without credentials, is left out
+    expect((harness.started[1]!.mcpServers ?? []).map((s) => s.name)).not.toContain("jira");
+  });
+
   it("lets a run reach a URL written into a command server's env or args, such as a self-hosted SigNoz (#51)", async () => {
     const egress: string[][] = [];
     const local = new FakeSandboxProvider();

@@ -4,7 +4,7 @@ import { z } from "zod";
 import { GitHubOAuthClient, issueToken, type GitHubOAuth } from "@kiln/auth";
 import { AnthropicProvider, FakeProvider, JevProvider, LlmProvider, type DecisionProvider } from "@kiln/decide";
 import { loadTree } from "@kiln/definitions";
-import { DecisionJudge, fakeAgents, FakeJudge, Kiln, sampleTree, type IntegrationAdapters, type KilnOptions } from "@kiln/engine";
+import { BUILTIN_MCP, DecisionJudge, fakeAgents, FakeJudge, Kiln, sampleTree, type BuiltinMcp, type IntegrationAdapters, type KilnOptions } from "@kiln/engine";
 import { studioEngineHooks } from "@kiln/studio";
 import { studioFor } from "./routes/studio";
 import { configureVoice } from "./routes/voice";
@@ -179,6 +179,7 @@ export function kilnFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfig 
     runStallMinutes: positiveInt(env.KILN_RUN_STALL_MINUTES),
     maxRunMinutes: positiveInt(env.KILN_MAX_RUN_MINUTES),
     questionWaitMinutes: questionWaitMinutes(env.KILN_QUESTION_WAIT_MINUTES),
+    defaultMcps: defaultMcps(env.KILN_DEFAULT_MCPS),
     restartResumes: restartResumes(env.KILN_RESTART_RESUMES),
     ownerEmail: env.KILN_OWNER_EMAIL || undefined,
     serverAdmins: (env.KILN_ADMIN_EMAILS ?? "").split(",").map((e) => e.trim()).filter(Boolean),
@@ -357,6 +358,15 @@ function appForge(apps: () => HttpGitHubAppAuth[], hosts: { baseUrl: string; web
     readToken: async (owner, repos) => (await forOwner(owner)).readToken(owner, repos),
     repositories: async () => (await Promise.all(apps().map((a) => a.repositories()))).flat(),
   });
+}
+
+/** KILN_DEFAULT_MCPS: built-in MCP servers every agent gets once their credentials exist, such as `grafana`. An unknown name stops startup. */
+export function defaultMcps(value: string | undefined): BuiltinMcp[] | undefined {
+  const names = (value ?? "").split(",").map((n) => n.trim()).filter(Boolean);
+  if (!names.length) return undefined;
+  const parsed = z.array(z.enum(BUILTIN_MCP)).safeParse(names);
+  if (!parsed.success) throw new Error(`KILN_DEFAULT_MCPS lists built-in MCP servers, separated by commas: ${BUILTIN_MCP.join(", ")} (got "${value}")`);
+  return [...new Set(parsed.data)];
 }
 
 /** KILN_QUESTION_WAIT_MINUTES: a whole number of minutes above zero; unset or empty keeps the engine's default (60). */

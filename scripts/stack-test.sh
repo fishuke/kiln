@@ -6,12 +6,33 @@
 #   pnpm test:stack                                  # Bedrock through your AWS profile, or a Claude token if one is set
 #   KILN_LIVE_AWS_PROFILE=<profile> pnpm test:stack  # Bedrock through that AWS profile (default: AWS_PROFILE)
 #   pnpm test:stack -t "small bug"                   # one case; extra arguments go to vitest
+#   KILN_STACK_URL=https://kiln.example.com KILN_STACK_TOKEN=… KILN_STACK_FACTORY=smoke pnpm test:stack
+#                                                    # a Kiln that is already deployed (or put the three in .env.stack.local)
+#   pnpm test:stack seed <folder>                    # write the sample shop into that deployed Kiln's test repository
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 fail() { echo "✗ $*" >&2; exit 1; }
 ok() { echo "✓ $*"; }
 IMAGE="${KILN_RUNNER_IMAGE:-kiln-runner-node:local}"
+
+# `pnpm test:stack seed <folder>` writes the sample shop the test works on, for the test repository of a deployed Kiln.
+if [ "${1:-}" = "seed" ]; then
+  [ -n "${2:-}" ] || fail "Give the folder to write the sample shop to: pnpm test:stack seed <folder>"
+  KILN_SEED_DIR="$2" node --import tsx scripts/stack-seed.ts
+  exit 0
+fi
+
+# A deployed Kiln: nothing to start here. The token and URL may live in .env.stack.local (not committed).
+if [ -f .env.stack.local ]; then set -a; . ./.env.stack.local; set +a; fi
+if [ -n "${KILN_STACK_URL:-}" ]; then
+  [ -n "${KILN_STACK_TOKEN:-}" ] || fail "KILN_STACK_TOKEN is not set. Create an API token in Kiln that may send to the test factory and put it in .env.stack.local."
+  ok "deployed Kiln at $KILN_STACK_URL, factory ${KILN_STACK_FACTORY:-web}"
+  [ -d node_modules ] || pnpm install --frozen-lockfile
+  echo "Running the live stack test against the deployed Kiln. Each task takes a few minutes."
+  KILN_LIVE_STACK=1 pnpm exec vitest run e2e/stack-live.test.ts "$@"
+  exit $?
+fi
 
 command -v git >/dev/null || fail "git not found."
 docker info >/dev/null 2>&1 || fail "Docker is not running. Start Docker Desktop and try again."

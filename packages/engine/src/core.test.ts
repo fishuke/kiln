@@ -28,6 +28,13 @@ describe("errors and retries", () => {
     expect(classifyError(new Error("something odd"))).toMatchObject({ code: "internal_error", retryable: true });
   });
 
+  it("reads 401 and 429 only as status codes, not inside a commit hash", () => {
+    // A short commit hash is random hex: one that holds "429" or "401" must not turn a push conflict into a retry.
+    expect(classifyError(new Error("git push failed: kiln/x moved to a4291bc since the run started at 0401fde; Kiln does not overwrite it"))).toMatchObject({ code: "conflict" });
+    expect(classifyError(new Error("HTTP 429 Too Many Requests"))).toMatchObject({ code: "resource_unavailable" });
+    expect(classifyError(new Error("request failed with status 401"))).toMatchObject({ code: "authentication_required" });
+  });
+
   it("rides out a restart: network errors retry quietly and the task carries on without asking anyone", async () => {
     let starts = 0;
     const down: HarnessAdapter = {

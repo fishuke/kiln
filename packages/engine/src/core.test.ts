@@ -1357,7 +1357,8 @@ describe("computer use", () => {
     expect(seen.REVIEW!.servers).not.toContain("browser");
     const pr = (await forge.listPullRequests({ owner: "acme", name: "web" }, { state: "all" }))[0]!;
     expect(pr.body).toContain("## Evidence");
-    expect(pr.body).toMatch(/\[checkout\.png\]\(http.*\/files\/.*checkout\.png\)/);
+    // The screenshot is shown inline, from the evidence branch of the repository.
+    expect(pr.body).toMatch(/!\[checkout\.png\]\(https:\/\/forge\.test\/acme\/web\/blob\/kiln\/evidence\/.*checkout\.png\?raw=true\)/);
   });
 });
 

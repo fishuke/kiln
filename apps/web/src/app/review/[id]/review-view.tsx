@@ -205,7 +205,7 @@ function Shot({ media, label, tone, onOpen }: { media: ProofMedia; label?: strin
         className={cn("block cursor-zoom-in overflow-hidden rounded-xl border bg-white outline-none focus-visible:ring-2 focus-visible:ring-ring", tone === "before" && "border-red-500/40", tone === "after" && "border-emerald-500/40")}
       >
         {/* eslint-disable-next-line @next/next/no-img-element -- run artifacts are served by the files route, not optimised */}
-        <img src={media.url} alt={label ? `${label}: ${media.name}` : media.name} className="aspect-[4/3] w-full bg-white object-contain object-left-top" />
+        <img src={media.url} alt={label ? `${label}: ${media.name}` : media.name} className="aspect-[4/3] w-full bg-white object-cover object-left-top" />
       </button>
       <figcaption className="flex items-baseline gap-2 text-sm">
         {label && <span className={cn("font-medium", tone === "before" ? "text-red-600 dark:text-red-400" : "text-emerald-600 dark:text-emerald-400")}>{label}</span>}

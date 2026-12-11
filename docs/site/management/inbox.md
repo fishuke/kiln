@@ -40,7 +40,7 @@ A task with a pull request also has a page of its own at `/review/<task id>`; th
 
 - **What was wrong**: the triage summary.
 - **What changed**: the pull request description the agent wrote (why, what, how it was checked), from the newest run that has one.
-- **Proof**: one before/after image pair (or one image) and one video, taken from the latest run that attached any. The small images show the whole screenshot from its top-left corner. Click an image to compare the pair at full size. Everything else is behind **Show N more**.
+- **Proof**: one before/after image pair (or one image) and one video, taken from the latest run that attached any. The small images are filled from the screenshot's top-left corner, where a page's content starts. Click an image to compare the pair at full size. Everything else is behind **Show N more**.
 - **Checks**: the verify agent's test lines and the review agent's verdict. **Limits of the proof** shows what the verify agent said its proof does not cover.
 - **Review notes**: the review agent's findings, three at a time.
 - **Changes**: the same diff and review as the inbox pane.

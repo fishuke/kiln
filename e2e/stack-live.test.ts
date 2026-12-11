@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { describe as explain, REPO, Stack } from "./stack";
+import { APP } from "./stack-app";
 
 /**
  * Kiln as it runs on a server, on this machine: the API process, real Claude Code agents in Docker sandboxes behind
@@ -17,54 +18,16 @@ const live = process.env.KILN_LIVE_STACK === "1";
 const ROOT = resolve(fileURLToPath(import.meta.url), "../..");
 const TURN_MS = Number(process.env.KILN_STACK_TURN_MINUTES ?? 25) * 60_000;
 
-/** A tiny shop with two real bugs: the cart total skips the first line, and Add to cart adds two. */
-const APP: Record<string, string> = {
-  "README.md": "# web\n\nA tiny shop page. Run the tests with `npm test`. Open `index.html` in a browser to see the page.\n",
-  "package.json": JSON.stringify({ name: "web", private: true, type: "module", scripts: { test: "node --test" } }, null, 2) + "\n",
-  "src/cart.js": [
-    "/** The total of a cart's lines, in cents. */",
-    "export function cartTotal(lines) {",
-    "  let total = 0;",
-    "  for (let i = 1; i < lines.length; i++) total += lines[i].price * lines[i].quantity;",
-    "  return total;",
-    "}",
-    "",
-  ].join("\n"),
-  "src/cart.test.js": [
-    'import { test } from "node:test";',
-    'import assert from "node:assert/strict";',
-    'import { cartTotal } from "./cart.js";',
-    "",
-    'test("an empty cart costs nothing", () => assert.equal(cartTotal([]), 0));',
-    "",
-  ].join("\n"),
-  "index.html": [
-    "<!doctype html>",
-    '<html lang="en">',
-    '<head><meta charset="utf-8"><title>Shop</title></head>',
-    "<body>",
-    "  <h1>Shop</h1>",
-    '  <p>Items in cart: <span id="count">0</span></p>',
-    '  <button id="add">Add to cart</button>',
-    "  <script>",
-    "    let count = 0;",
-    '    document.getElementById("add").addEventListener("click", () => {',
-    "      count += 2;",
-    '      document.getElementById("count").textContent = String(count);',
-    "    });",
-    "  </script>",
-    "</body>",
-    "</html>",
-    "",
-  ].join("\n"),
-};
+/** Set to test a Kiln that is already deployed (with KILN_STACK_TOKEN and KILN_STACK_FACTORY) instead of starting one here. */
+const deployed = process.env.KILN_STACK_URL;
 
 describe.skipIf(!live)("live stack: a Simple factory on the real API with Docker sandboxes", () => {
   const stack = new Stack(process.env.KILN_STACK_DIR ?? join(ROOT, ".data", "stack-e2e", new Date().toISOString().replace(/[:.]/g, "-")));
 
   beforeAll(async () => {
-    await stack.start(APP);
-    console.log(`Kiln is running at ${stack.url}; data, log and evidence in ${stack.dir}`);
+    if (deployed) await stack.attach(deployed, process.env.KILN_STACK_TOKEN, process.env.KILN_STACK_FACTORY ?? "web");
+    else await stack.start(APP);
+    console.log(deployed ? `Testing the deployed Kiln at ${stack.url}` : `Kiln is running at ${stack.url}; data, log and evidence in ${stack.dir}`);
   }, 180_000);
 
   afterAll(async () => {
@@ -96,14 +59,18 @@ describe.skipIf(!live)("live stack: a Simple factory on the real API with Docker
       ).toContain("succeeded");
       expect(task.state, why).toBe("handed_off");
       expect(task.pr, why).toBeDefined();
-      expect(pull, why).toBeDefined();
-      expect(pull!.head).toMatch(/^kiln\//);
-      expect(pull!.state).toBe("open");
+      // A deployed Kiln's forge is not on this machine: its pull request and branch are checked through the API only.
+      if (!deployed) {
+        expect(pull, why).toBeDefined();
+        expect(pull!.head).toMatch(/^kiln\//);
+        expect(pull!.state).toBe("open");
+      }
       // And the agent could run shell commands: the command guard answered from inside the sandbox
       const said = await stack.transcript(task.runs[0]!.id);
       expect(said).not.toMatch(/guard unreachable|No answer from the Kiln guard/i);
       expect(said, "the agent ran the tests").toMatch(/node --test|npm (run )?test/);
       // And the branch carries the fix and a test for it, and the tests pass
+      if (deployed) return;
       const dir = stack.checkout(pull!.head, "bug");
       expect(readFileSync(join(dir, "src/cart.js"), "utf8")).not.toMatch(/let i = 1/);
       expect(readFileSync(join(dir, "src/cart.test.js"), "utf8")).toMatch(/1000/);
@@ -123,16 +90,19 @@ describe.skipIf(!live)("live stack: a Simple factory on the real API with Docker
       );
       // Then the pull request is open with the fix
       expect(task.state, why).toBe("handed_off");
-      expect(pull, why).toBeDefined();
-      const dir = stack.checkout(pull!.head, "visible");
-      expect(readFileSync(join(dir, "index.html"), "utf8")).toMatch(/count \+= 1|count\+\+|\+\+count/);
+      expect(task.pr, why).toBeDefined();
+      if (!deployed) {
+        expect(pull, why).toBeDefined();
+        const dir = stack.checkout(pull!.head, "visible");
+        expect(readFileSync(join(dir, "index.html"), "utf8")).toMatch(/count \+= 1|count\+\+|\+\+count/);
+      }
       // And a run saved a video of the page working, which the pull request links and Kiln serves
       const artifacts = task.runs.flatMap((r) => r.artifacts ?? []);
       const videos = artifacts.filter((a): a is typeof a & { key: string } => a.kind === "video" && Boolean(a.key));
       expect.soft(videos.length, `no video artifact\n${why}`).toBeGreaterThan(0);
-      expect.soft(pull!.body, "the pull request has an Evidence section").toMatch(/## Evidence/);
+      if (!deployed) expect.soft(pull!.body, "the pull request has an Evidence section").toMatch(/## Evidence/);
       for (const v of videos) {
-        expect.soft(pull!.body, `the pull request links ${v.key}`).toContain(`/files/${v.key}`);
+        if (!deployed) expect.soft(pull!.body, `the pull request links ${v.key}`).toContain(`/files/${v.key}`);
         const served = await stack.evidence(v.key);
         expect.soft(served.status, `${v.key} is served`).toBe(200);
         expect.soft(served.bytes, `${v.key} is not empty`).toBeGreaterThan(1000);

@@ -184,6 +184,23 @@ It needs Docker. It builds the runner image when it is missing and starts the eg
 
 Extra arguments go to Vitest, so `pnpm test:stack -t "small bug"` runs one case. Set `KILN_STACK_REBUILD=1` to build the runner image again.
 
+### Test a Kiln that is already deployed
+
+The same two tasks can run against a Kiln on a server, for example after each deploy. Nothing is started on your machine: the tasks are filed through the API, and the deployed Kiln's own sandboxes, model key and code host do the work. Each run opens two pull requests in the test repository; close them when you have looked.
+
+1. Make a small test repository on your code host and fill it with the sample shop: `pnpm test:stack seed <folder>` writes the files; commit and push them to the default branch.
+2. In Kiln, create a Simple factory on that repository, in a team of its own so test tasks stay out of everyone's inbox.
+3. Create an API token that may `send` to and `read` that factory.
+4. Put the three values in `.env.stack.local` in your Kiln checkout (Git ignores it), then run `pnpm test:stack`:
+
+```bash
+KILN_STACK_URL=https://kiln.example.com
+KILN_STACK_TOKEN=<the token>
+KILN_STACK_FACTORY=<the factory's id>
+```
+
+Against a deployed Kiln the test checks the task's state, its pull request, that the agent could run shell commands, and the video and screenshots. It does not check out the branch or read the pull request's text.
+
 ## Related pages
 
 - [Factory agents](../configuration/agents.md)

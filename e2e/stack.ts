@@ -71,6 +71,9 @@ function credentials(env: NodeJS.ProcessEnv) {
 export class Stack {
   private api?: ChildProcess;
   url = "";
+  /** Set by `attach`: an API token of a Kiln that is already running somewhere, and the factory to file tasks in. */
+  private token?: string;
+  private factory = "web";
   readonly forgeDir: string;
   readonly logFile: string;
 
@@ -78,6 +81,29 @@ export class Stack {
     mkdirSync(dir, { recursive: true });
     this.forgeDir = join(dir, "forge");
     this.logFile = join(dir, "api.log");
+  }
+
+  /**
+   * Uses a Kiln that is already deployed instead of starting one: tasks go to `factory`, whose repository holds the
+   * sample shop (see `pnpm test:stack seed`). Nothing is started or stopped on this machine.
+   */
+  async attach(url: string, token: string | undefined, factory: string) {
+    if (!token) throw new Error("KILN_STACK_TOKEN is not set: create an API token in Kiln (Settings, API tokens) that may send to the test factory.");
+    this.url = url.replace(/\/+$/, "");
+    this.token = token;
+    this.factory = factory;
+    const health = await fetch(`${this.url}/api/v1/health`).then(
+      (r) => r.status,
+      (e: Error) => e.message,
+    );
+    if (health !== 200) throw new Error(`Kiln at ${this.url} did not answer its health check (${health}). Is it reachable from this machine (VPN)?`);
+    const factories = await this.call<{ id: string }[]>("GET", "/api/v1/factories");
+    if (!factories.some((f) => f.id === factory))
+      throw new Error(`Kiln at ${this.url} has no factory "${factory}" this token can see; it sees: ${factories.map((f) => f.id).join(", ") || "none"}`);
+  }
+
+  private get auth(): Record<string, string> {
+    return this.token ? { authorization: `Bearer ${this.token}` } : {};
   }
 
   /** Seeds the repository, starts the API, stores the model credentials and creates a Simple factory through the wizard. */
@@ -143,7 +169,7 @@ export class Stack {
   async call<T = unknown>(method: string, path: string, body?: unknown): Promise<T> {
     const res = await fetch(`${this.url}${path}`, {
       method,
-      headers: body ? { "content-type": "application/json" } : undefined,
+      headers: { ...this.auth, ...(body ? { "content-type": "application/json" } : {}) },
       body: body ? JSON.stringify(body) : undefined,
     });
     const text = await res.text();
@@ -152,7 +178,7 @@ export class Stack {
   }
 
   async file(title: string, body: string) {
-    return this.call<TaskView>("POST", "/api/v1/work-items", { factory: "web", title, body });
+    return this.call<TaskView>("POST", "/api/v1/work-items", { factory: this.factory, title, body });
   }
 
   task(id: string) {
@@ -195,7 +221,7 @@ export class Stack {
 
   /** The bytes behind an evidence link such as `<web>/files/<key>`. */
   async evidence(key: string) {
-    const res = await fetch(`${this.url}/api/v1/files/${key}`);
+    const res = await fetch(`${this.url}/api/v1/files/${key}`, { headers: this.auth });
     return { status: res.status, bytes: res.ok ? (await res.arrayBuffer()).byteLength : 0 };
   }
 
@@ -204,6 +230,7 @@ export class Stack {
   }
 
   async stop() {
+    if (!this.api) return;
     this.api?.removeAllListeners("exit");
     this.api?.kill("SIGTERM");
     // Sandboxes of this stack's runs: sessions keep theirs until the task closes.

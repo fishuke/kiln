@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { questionWaitMinutes, restartResumes } from "./config";
+import { defaultMcps, questionWaitMinutes, restartResumes } from "./config";
 
 describe("KILN_QUESTION_WAIT_MINUTES", () => {
   it("keeps the default when unset or empty, and takes whole minutes from 1", () => {
@@ -24,5 +24,14 @@ describe("KILN_RESTART_RESUMES", () => {
 
   it("refuses anything else with a clear message instead of dropping it", () => {
     for (const bad of ["abc", "1.5", "-1", "0x10", "1e1", " 3", " "]) expect(() => restartResumes(bad)).toThrow(/KILN_RESTART_RESUMES must be a whole number, 0 or more/);
+  });
+});
+
+describe("KILN_DEFAULT_MCPS", () => {
+  it("lists built-in servers, and stops startup on a name that is not one", () => {
+    expect(defaultMcps(undefined)).toBeUndefined();
+    expect(defaultMcps(" ")).toBeUndefined();
+    expect(defaultMcps("grafana, jira,grafana")).toEqual(["grafana", "jira"]);
+    expect(() => defaultMcps("grafana,datadog")).toThrow(/KILN_DEFAULT_MCPS lists built-in MCP servers/);
   });
 });

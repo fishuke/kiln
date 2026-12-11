@@ -21,6 +21,13 @@ export const BUILTIN_MCP_SERVERS: Record<BuiltinMcp, ServerShape & { description
   jira: { description: "Jira issues", command: "uvx", args: ["mcp-atlassian"], env: { JIRA_URL: "{{JIRA_BASE_URL}}", JIRA_USERNAME: "{{JIRA_EMAIL}}", JIRA_API_TOKEN: "{{JIRA_API_TOKEN}}" } },
   github: { description: "GitHub repositories, issues and pull requests (read-mostly token)", url: "https://api.githubcopilot.com/mcp/", headers: { Authorization: "Bearer {{GITHUB_MCP_TOKEN}}" } },
   discord: { description: "Discord channels", command: "npx", args: ["-y", "mcp-discord"], env: { DISCORD_TOKEN: "{{DISCORD_BOT_TOKEN}}" } },
+  // Grafana's own server, in the runner image. Read-only: its write tools are off, whatever the token may do.
+  grafana: {
+    description: "Grafana dashboards, logs, metrics and traces (read-only)",
+    command: "mcp-grafana",
+    args: ["--disable-write"],
+    env: { GRAFANA_URL: "{{GRAFANA_URL}}", GRAFANA_SERVICE_ACCOUNT_TOKEN: "{{GRAFANA_SERVICE_ACCOUNT_TOKEN}}" },
+  },
 };
 
 /**
@@ -80,11 +87,16 @@ export class McpRegistry {
     if (hasUrl && ((input.args?.length ?? 0) > 0 || Object.keys(input.env ?? {}).length > 0)) throw new PlatformError(400, "args and env only apply to command servers");
   }
 
-  /** A run's servers: the ones it lists plus every team server given to all agents. */
+  /**
+   * A run's servers: the ones it lists, every team server given to all agents, and the built-ins the platform turned
+   * on for everyone (`defaultMcps`) whose credentials exist.
+   */
   refsFor(teamId: string | undefined, refs: string[]): string[] {
     const listed = new Set(refs.map((r) => r.replace(/^kiln:/, "")));
     const shared = teamId ? this.list(teamId).filter((s) => s.allAgents && !listed.has(s.name) && !listed.has(s.id)).map((s) => s.name) : [];
-    return [...refs, ...shared];
+    const wanted = (this.k.options.defaultMcps ?? []).filter((id) => !listed.has(id) && !shared.includes(id));
+    const connected = wanted.length && teamId ? new Set(this.builtins(teamId).filter((b) => b.connected).map((b) => b.kiln_id as string)) : new Set<string>();
+    return [...refs, ...shared, ...wanted.filter((id) => connected.has(id))];
   }
 
   create(teamId: string, input: { name: string; description?: string; mode?: McpServer["mode"]; allAgents?: boolean } & ServerShape, by: string): McpServer {

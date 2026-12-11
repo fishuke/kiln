@@ -64,6 +64,7 @@ import {
   UsageService,
   UserService,
   VariableService,
+  type BuiltinMcp,
 } from "./platform";
 import { PlanningService, type Planner } from "./planning";
 import { RunQuery } from "./run-query";
@@ -130,6 +131,8 @@ export type KilnOptions = {
    * off. Default: `npx -y @playwright/mcp@0.0.83`; the sandbox image has `playwright-mcp` installed.
    */
   browserMcp?: { command: string; args?: string[] } | false;
+  /** Built-in MCP servers every agent gets once their credentials exist (KILN_DEFAULT_MCPS), such as `grafana`. */
+  defaultMcps?: BuiltinMcp[];
   /** GitHub App manifest conversion (default: api.github.com). */
   githubManifests?: GitHubManifestClient;
   /** The GitHub web host for app manifests and install links (GITHUB_URL; default https://github.com). */

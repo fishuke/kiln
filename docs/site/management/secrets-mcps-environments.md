@@ -106,6 +106,7 @@ These servers can be referenced by id without registering them. They are listed 
 | `github` | GitHub's hosted MCP | `GITHUB_MCP_TOKEN` (use a read-mostly token; agents never get merge rights) |
 | `discord` | `mcp-discord` | `DISCORD_BOT_TOKEN` |
 | `grafana` | `mcp-grafana`, in the runner image, with its write tools off | `GRAFANA_URL`, `GRAFANA_SERVICE_ACCOUNT_TOKEN` (a Viewer service account token) |
+| `aikido` | `@aikidosec/mcp`, in the runner image | `AIKIDO_API_KEY` (an Aikido personal access token) |
 
 An agent gets a built-in server in one of three ways:
 
@@ -120,6 +121,16 @@ An agent gets a built-in server in one of three ways:
 3. Set `KILN_DEFAULT_MCPS=grafana` on the server, or list `grafana` in a factory.
 
 The Grafana host joins each run's egress list by itself. The sandbox egress proxy must be able to reach that host. Agents can read dashboards, logs (Loki), metrics (Prometheus) and whatever else the token's role allows; they cannot change Grafana.
+
+#### Aikido for every factory
+
+1. In Aikido, go to **Settings → Integrations → IDE → MCP** and create a personal access token.
+2. Give Kiln the token. For every team: set `KILN_SECRET_AIKIDO_API_KEY` on the server. For one team: add the secret `AIKIDO_API_KEY` under **Secrets**.
+3. Set `KILN_DEFAULT_MCPS=aikido` on the server, or list `aikido` in a factory.
+
+Agents can then scan files for code issues (SAST), secrets, infrastructure-as-code problems and vulnerable dependencies. Aikido's API hosts for each region (EU, US, ME, AU) and the GitHub hosts its scanners come from join each run's egress list by itself. The first scan in a run downloads the opengrep and checkov scanners, about 200 MB, so it takes a minute.
+
+The token acts as the person who created it. Aikido's server also has tools that list, ignore, snooze and change the severity of the workspace's issues, and Kiln does not turn those off. On plans where Aikido limits issue tools to paying customers, they fail and only scans work. On a paid plan, an agent can change any issue that person can.
 
 Every run also gets the Kiln MCP server with its own run token.
 

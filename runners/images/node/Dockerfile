@@ -6,6 +6,8 @@ ARG CLAUDE_CODE_VERSION=2.1.290
 ARG CODEX_VERSION=0.163.0
 ARG OPENCODE_VERSION=0.15.0
 ARG PLAYWRIGHT_MCP_VERSION=0.0.83
+# Aikido's MCP server for the built-in `aikido` server (stdio, configured by AIKIDO_API_KEY).
+ARG AIKIDO_MCP_VERSION=1.0.37
 # SigNoz MCP server for the SigNoz template's self-hosted option (stdio, configured by SIGNOZ_URL and SIGNOZ_API_KEY).
 ARG SIGNOZ_MCP_VERSION=0.15.0
 ARG SIGNOZ_MCP_SHA256_AMD64=9b0ac2e11a84f71b35590bf128ebad607286649a7e23e0bd6bcb9c6f9a3457ce
@@ -43,7 +45,7 @@ RUN arch="$(dpkg --print-architecture)" && garch="$([ "$arch" = arm64 ] && echo 
   && mkdir /tmp/grafana-mcp && tar -xzf /tmp/grafana-mcp.tgz -C /tmp/grafana-mcp && install -m 0755 /tmp/grafana-mcp/mcp-grafana /usr/local/bin/ \
   && rm -rf /tmp/grafana-mcp* && mcp-grafana --version
 RUN npm install -g corepack@${COREPACK_VERSION} && corepack enable \
-  && npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} @openai/codex@${CODEX_VERSION} opencode-ai@${OPENCODE_VERSION} @playwright/mcp@${PLAYWRIGHT_MCP_VERSION} \
+  && npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} @openai/codex@${CODEX_VERSION} opencode-ai@${OPENCODE_VERSION} @playwright/mcp@${PLAYWRIGHT_MCP_VERSION} @aikidosec/mcp@${AIKIDO_MCP_VERSION} \
   && cd "$(npm root -g)/@playwright/mcp" && npx --no-install playwright install chromium \
   && useradd -m -u 1000 agent || true
 # GitHub CLI from GitHub's signed apt repository: agents read issues and pull requests and attach media (ADR-021).

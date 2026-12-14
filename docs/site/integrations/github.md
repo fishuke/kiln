@@ -55,7 +55,7 @@ Create the app (or token) on that server, not on github.com. On GitHub Enterpris
 
 Some deployments can only reach out: Kiln connects to GitHub, but GitHub cannot connect back, so it never delivers inbound webhooks. Set `KILN_GITHUB_POLL=1` and Kiln reads GitHub activity by polling instead, over the same outbound GitHub App connection, and feeds it into the same pipeline a webhook would. It needs a GitHub App (the webhook path is unaffected, and polling is off by default).
 
-Each poll reads, per installation and repository, the issues, pull requests, issue and pull-request-review comments and reviews that changed since the last poll (REST `since` with conditional requests, so an unchanged poll is cheap). It keeps a per-repository cursor in the store and emits each issue, comment, pull request and review once; a re-poll, or a webhook that also arrives, is dropped by the same delivery dedupe the webhook uses.
+Each poll reads, per installation and repository, the issues, pull requests, issue and pull-request-review comments, reviews and labels added to issues that changed since the last poll (REST `since` with conditional requests, so an unchanged poll is cheap). Labels come from the repository's issue events, so an **Issue labeled** trigger fires for a label added later and for one set when the issue was opened. It keeps a per-repository cursor in the store and emits each issue, comment, pull request, review and label once; a re-poll, or a webhook that also arrives, is dropped by the same delivery dedupe the webhook uses.
 
 | Variable                        | Notes                                                                  |
 | ------------------------------- | ---------------------------------------------------------------------- |

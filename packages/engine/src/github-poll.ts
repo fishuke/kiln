@@ -20,7 +20,8 @@ type Cursor = {
   reviewComments?: string;
   pulls?: string;
   reviews?: string;
-  etags?: { issues?: string; issueComments?: string; reviewComments?: string; pulls?: string };
+  issueEvents?: string;
+  etags?: { issues?: string; issueComments?: string; reviewComments?: string; pulls?: string; issueEvents?: string };
 };
 
 /** The newest update time among a page of resources, falling back to the previous cursor. */
@@ -97,6 +98,19 @@ export class GitHubPoller {
       }
       next.issues = high(cursor.issues, issues.items);
       next.etags!.issues = issues.etag ?? cursor.etags?.issues;
+    }
+
+    // Labels added to issues, including those set when the issue was opened (#91). The events list
+    // also carries pull requests' labels, which are not issue events.
+    const events = await this.api.issueEvents(repo, cursor.etags?.issueEvents);
+    if (!events.notModified) {
+      for (const event of [...events.items].reverse()) {
+        if (event.event !== "labeled" || !event.issue || event.issue.pull_request) continue;
+        if (String(event.created_at ?? "") <= (cursor.issueEvents ?? floor)) continue;
+        count += await this.emit("issues", { action: "labeled", repository: { full_name: key }, issue: event.issue, label: event.label, sender: event.actor }, `poll:gh:issue_labeled:${event.id}`);
+      }
+      next.issueEvents = high(cursor.issueEvents, events.items, "created_at");
+      next.etags!.issueEvents = events.etag ?? cursor.etags?.issueEvents;
     }
 
     // Issue comments (on issues and pull requests).

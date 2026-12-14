@@ -87,6 +87,7 @@ const ADO_PR = [repos, baseBranches, F("source_repos", "Source repositories", "r
 const ADO_WI = [F("work_item_types", "Work item types", "free", "add work item types"), F("assignees", "Assignees", "users", "select users"), F("authors", "Authors", "users", "select users"), labels];
 const jiraProjects = F("project_keys", "Projects", "projects", "select projects");
 const jiraIssueTypes = F("issue_types", "Issue types", "free", "add issue type names");
+const jiraTeams = F("team_names", "Teams", "free", "add team names");
 
 export type EventDef = { id: string; label: string; group?: string; filters: FilterField[]; /** shown in the Add trigger menu */ menu?: boolean };
 
@@ -244,10 +245,10 @@ export const PROVIDERS: ProviderDef[] = [
     label: "Jira",
     integration: "jira",
     events: [
-      E("issue_created", "Issue created", [jiraProjects, jiraIssueTypes, labels]),
-      E("issue_labeled", "Issue labeled", [jiraProjects, jiraIssueTypes, labels]),
-      E("status_changed", "Status changed", [jiraProjects, jiraIssueTypes, F("status_ids", "Statuses", "free", "add status ids")]),
-      E("agent_session_created", "Agent session created", [jiraProjects, jiraIssueTypes, labels, keywords]),
+      E("issue_created", "Issue created", [jiraProjects, jiraIssueTypes, jiraTeams, labels]),
+      E("issue_labeled", "Issue labeled", [jiraProjects, jiraIssueTypes, jiraTeams, labels]),
+      E("status_changed", "Status changed", [jiraProjects, jiraIssueTypes, jiraTeams, F("status_ids", "Statuses", "free", "add status ids")]),
+      E("agent_session_created", "Agent session created", [jiraProjects, jiraIssueTypes, jiraTeams, labels, keywords]),
     ],
   },
   {

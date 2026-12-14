@@ -34,7 +34,7 @@ For the tracker features below (comments, states, planning), Kiln reads `JIRA_BA
 | `issue_labeled` | Labels are added. |
 | `status_changed` | An issue changes status. `status_id` is the new status. |
 
-Filter on `project_keys`, `labels` and `issue_types`; sessions also take `keywords` (case-insensitive), and `status_changed` takes `status_ids`. `issue_types` matches the issue type name (`issue.fields.issuetype.name`, such as `Bug` or `Service Issue`), case-insensitively. See [Automation triggers](../configuration/automation-triggers.md).
+Filter on `project_keys`, `labels`, `issue_types` and the team (`team_names`, `team_ids`); sessions also take `keywords` (case-insensitive), and `status_changed` takes `status_ids`. `issue_types` matches the issue type name (`issue.fields.issuetype.name`, such as `Bug` or `Service Issue`), case-insensitively. `team_names` matches the name in the issue's Team field, case-insensitively, and `team_ids` matches the team's id, which stays the same when the team is renamed. An issue with no team never matches a trigger that names teams. See [Automation triggers](../configuration/automation-triggers.md).
 
 ```markdown
 ---

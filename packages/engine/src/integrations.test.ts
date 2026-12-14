@@ -24,6 +24,16 @@ describe("trigger matching", () => {
     expect(t({ assignees: ["alice"] })).toBe(false);
   });
 
+  it("matches Jira teams by name or id, and never an issue without a team", () => {
+    const e = ev("jira", "issue_created", { project_keys: ["ENG"], team_names: ["Platform"], team_ids: ["t-1"] });
+    const t = (filter: Record<string, unknown>) => evaluateTrigger({ provider: "jira", event: "issue_created", filter }, e).ok;
+    expect(t({ project_keys: ["ENG"], team_names: ["platform"] })).toBe(true);
+    expect(t({ team_ids: ["t-1"] })).toBe(true);
+    expect(t({ team_names: ["Payments"] })).toBe(false);
+    expect(t({ team_names: { not_in: ["Platform"] } })).toBe(false);
+    expect(evaluateTrigger({ provider: "jira", event: "issue_created", filter: { team_names: ["Platform"] } }, ev("jira", "issue_created", { project_keys: ["ENG"], team_names: [], team_ids: [] })).ok).toBe(false);
+  });
+
   it("matches Jira issue types by name, case-insensitively", () => {
     const e = ev("jira", "issue_created", { project_keys: ["FNLF"], issue_type: "Service Issue" });
     const t = (filter: Record<string, unknown>) => evaluateTrigger({ provider: "jira", event: "issue_created", filter }, e).ok;

@@ -42,6 +42,9 @@ export const MODELS: ModelOption[] = [
   { id: "gpt-6-mini", label: "gpt-6 mini", harnesses: OPENAI },
   { id: "gpt-5-6", label: "gpt-5.6", harnesses: OPENAI },
   { id: "gpt-5.3-codex", label: "gpt-5.3-codex", harnesses: OPENAI },
+  // Amazon Bedrock IDs: Codex only, with Bedrock credentials (Mantle, then the cross-Region inference profile).
+  { id: "openai.gpt-6.3-astra", label: "gpt-6.3 astra (Bedrock)", harnesses: ["codex"] },
+  { id: "global.openai.gpt-6.3-astra", label: "gpt-6.3 astra (Bedrock, global)", harnesses: ["codex"] },
   { id: "gemini-4-pro", label: "gemini 4 pro", harnesses: GEMINI },
   { id: "gemini-3-8-flash", label: "gemini 3.8 flash", harnesses: GEMINI },
   { id: "deepseek-v4-1", label: "deepseek v4.1", harnesses: ["opencode", "pi"] },

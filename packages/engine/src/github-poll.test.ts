@@ -116,4 +116,28 @@ describe("GitHub poller", () => {
     await poller.poll();
     expect(seen).toEqual([]);
   });
+
+  it("emits issue_labeled for each label added to an issue, including labels set at open, and never for pull requests (#91)", async () => {
+    const { kiln } = createTestKiln({ clock: new FakeClock() });
+    const issue = { number: 7, title: "Clean up", body: "", html_url: "https://github.com/acme/web/issues/7", user: { login: "alice" }, labels: [{ name: "factory:webapp" }], assignees: [] };
+    const api = new FakeGitHubActivity({
+      repos: [{ owner: "acme", name: "web" }],
+      issueEvents: [
+        { id: 900, event: "labeled", created_at: "2026-10-20T07:00:00Z", label: { name: "old" }, actor: { login: "alice" }, issue },
+        { id: 901, event: "labeled", created_at: T, label: { name: "factory:webapp" }, actor: { login: "alice" }, issue },
+        { id: 902, event: "assigned", created_at: T, actor: { login: "alice" }, issue },
+        { id: 903, event: "labeled", created_at: T, label: { name: "factory:webapp" }, actor: { login: "bob" }, issue: { ...issue, number: 8, pull_request: {} } },
+      ],
+    });
+    const seen: IncomingEvent[] = [];
+    const poller = new GitHubPoller(kiln, api, { onDelivery: (events: IncomingEvent[]) => seen.push(...events) });
+
+    await poller.poll();
+    expect(seen.map((e) => [e.event, e.data.number, e.data.label, e.deliveryId])).toEqual([["issue_labeled", 7, "factory:webapp", "poll:gh:issue_labeled:901"]]);
+    expect(seen[0]!.data.labels).toEqual(["factory:webapp"]);
+
+    seen.length = 0;
+    await poller.poll();
+    expect(seen).toEqual([]);
+  });
 });

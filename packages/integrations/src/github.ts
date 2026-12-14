@@ -322,8 +322,8 @@ export class HttpGitHubAppAuth implements GitHubAppAuth {
 export type GitHubActivityPage = { items: Payload[]; etag?: string; notModified?: boolean };
 
 /**
- * Reads a GitHub App's repositories and the issues, pull requests, comments and reviews that
- * changed since a timestamp. One external system, one interface, one Fake (see `FakeGitHubActivity`).
+ * Reads a GitHub App's repositories and the issues, pull requests, comments, reviews and issue
+ * events that changed since a timestamp. One external system, one interface, one Fake (see `FakeGitHubActivity`).
  * All list calls support conditional requests (ETag / `If-None-Match`) so an unchanged poll is cheap.
  */
 export interface GitHubActivityApi {
@@ -339,6 +339,8 @@ export interface GitHubActivityApi {
   pullsUpdated(repo: { owner: string; name: string }, etag?: string): Promise<GitHubActivityPage>;
   /** Reviews submitted on one pull request. */
   reviewsFor(repo: { owner: string; name: string }, pull: number): Promise<Payload[]>;
+  /** The repository's issue events (labeled, assigned, …), newest first (the REST endpoint takes no `since`). */
+  issueEvents(repo: { owner: string; name: string }, etag?: string): Promise<GitHubActivityPage>;
 }
 
 /** Talks to GitHub REST with per-owner installation tokens from the connected GitHub App(s). */
@@ -396,6 +398,9 @@ export class HttpGitHubActivity implements GitHubActivityApi {
   async reviewsFor(repo: { owner: string; name: string }, pull: number) {
     return (await this.get(repo, `/pulls/${pull}/reviews?per_page=100`)).items;
   }
+  issueEvents(repo: { owner: string; name: string }, etag?: string) {
+    return this.get(repo, `/issues/events?per_page=100`, etag);
+  }
 }
 
 /** Test double: fixed lists, filtered by `since` on update time like the real endpoints. */
@@ -409,6 +414,7 @@ export class FakeGitHubActivity implements GitHubActivityApi {
       reviewComments?: Payload[];
       pulls?: Payload[];
       reviews?: Record<number, Payload[]>;
+      issueEvents?: Payload[];
     } = {},
   ) {}
   private since(items: Payload[] | undefined, since: string): GitHubActivityPage {
@@ -432,6 +438,9 @@ export class FakeGitHubActivity implements GitHubActivityApi {
   async reviewsFor(_repo: { owner: string; name: string }, pull: number) {
     this.reviewCalls.push(pull);
     return this.data.reviews?.[pull] ?? [];
+  }
+  async issueEvents() {
+    return { items: this.data.issueEvents ?? [] };
   }
 }
 

@@ -20,6 +20,7 @@ import {
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { eventDef, groupedEvents, inlineFilterKeys, providerDef, PROVIDERS, WORK_ITEM_STAGES, type FilterField } from "@/lib/automations/catalog";
 import { cronFromSchedule, cronProblem, DAYS, describeCron, gmtLabel, localOffset, nextRun, scheduleFromCron, type Frequency, type ScheduleForm } from "@/lib/automations/cron";
+import { scopeHint, scopeSuggestions, type TrackerScopes } from "@/lib/automations/scopes";
 import { matcherIsEmpty, newTrigger, type BotPolicy, type Matcher, type TriggerModel } from "@/lib/automations/model";
 import { cn } from "@/lib/utils";
 
@@ -29,6 +30,8 @@ export type TriggerContext = {
   webhooks: { uid: string; name: string }[];
   connected: string[];
   alias: string;
+  /** Projects or teams of the connected tracker. */
+  trackerScopes?: TrackerScopes;
   /** Saved automation name, needed for Test filter. */
   savedName?: string;
   onTestFilter?: (index: number) => void;
@@ -36,7 +39,9 @@ export type TriggerContext = {
 
 const BRANCHES = ["main", "master", "develop", "release"];
 
-function suggestionsFor(field: FilterField, ctx: TriggerContext): string[] {
+function suggestionsFor(field: FilterField, ctx: TriggerContext, provider: string): string[] | { value: string; label: string }[] {
+  const scopes = scopeSuggestions(provider, field, ctx.trackerScopes);
+  if (scopes.length) return scopes;
   switch (field.picker) {
     case "repos":
       return ctx.repositories;
@@ -69,7 +74,7 @@ function setValues(field: FilterField, m: Matcher | undefined, op: "in" | "not_i
   return { key, in: typed, ...(m?.not_in?.length && m.in?.length ? { not_in: m.not_in } : {}) };
 }
 
-function FilterValues({ field, matcher, onChange, ctx, inline }: { field: FilterField; matcher?: Matcher; onChange: (m: Matcher) => void; ctx: TriggerContext; inline?: boolean }) {
+function FilterValues({ field, matcher, onChange, ctx, provider, inline }: { field: FilterField; matcher?: Matcher; onChange: (m: Matcher) => void; ctx: TriggerContext; provider: string; inline?: boolean }) {
   const v = view(matcher);
   const set = (values: string[], op = v.op) => onChange(setValues(field, matcher, op, values));
   const width = inline ? "w-auto min-w-44" : "w-full";
@@ -82,12 +87,12 @@ function FilterValues({ field, matcher, onChange, ctx, inline }: { field: Filter
       label={field.label}
       values={v.values}
       onChange={set}
-      suggestions={suggestionsFor(field, ctx)}
+      suggestions={suggestionsFor(field, ctx, provider)}
       placeholder={field.placeholder}
       free={free}
       numeric={field.kind === "int" || field.kind === "int_alias"}
       className={width}
-      emptyHint={field.picker === "repos" ? "No repositories on this factory yet. Type owner/name and press Enter." : undefined}
+      emptyHint={field.picker === "repos" ? "No repositories on this factory yet. Type owner/name and press Enter." : scopeHint(provider, field)}
       validate={field.picker === "repos" ? (x) => (/^[^/\s]+\/[^/\s]+$/.test(x) ? null : "Use owner/name") : undefined}
     />
   );
@@ -128,7 +133,7 @@ function FilterRow({ field, t, update, ctx }: { field: FilterField; t: TriggerMo
       <div className="flex min-w-0 items-center gap-2">
         {exclude && field.picker !== "globs" && <OperatorChip field={field} matcher={t.filters[field.key]} onChange={setMatcher} words={["is any of", "is none of"]} />}
         <div className="min-w-0 flex-1">
-          <FilterValues field={field} matcher={t.filters[field.key]} onChange={setMatcher} ctx={ctx} />
+          <FilterValues field={field} matcher={t.filters[field.key]} onChange={setMatcher} ctx={ctx} provider={t.provider} />
         </div>
       </div>
     </div>
@@ -227,7 +232,7 @@ export function EventTriggerRow({ t, update, remove, ctx, index }: { t: TriggerM
                 ) : (
                   <OperatorChip field={f} matcher={m} onChange={setMatcher(f.key)} words={f.key === "labels" ? ["with", "without"] : ["in", "not in"]} />
                 )}
-                <FilterValues field={f} matcher={m} onChange={setMatcher(f.key)} ctx={ctx} inline />
+                <FilterValues field={f} matcher={m} onChange={setMatcher(f.key)} ctx={ctx} provider={t.provider} inline />
               </span>
             );
           })}

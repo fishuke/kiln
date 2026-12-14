@@ -36,6 +36,8 @@ For the tracker features below (comments, states, planning), Kiln reads `JIRA_BA
 
 Filter on `project_keys`, `labels` and `issue_types`; sessions also take `keywords` (case-insensitive), and `status_changed` takes `status_ids`. `issue_types` matches the issue type name (`issue.fields.issuetype.name`, such as `Bug` or `Service Issue`), case-insensitively. See [Automation triggers](../configuration/automation-triggers.md).
 
+`project_keys` takes the project key (`ENG`), not the project name or a board. In the trigger editor, the Projects picker lists the keys of the projects the Jira credentials can see. If it lists nothing, type the key.
+
 ```markdown
 ---
 triggers:

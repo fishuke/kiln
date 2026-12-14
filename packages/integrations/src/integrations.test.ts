@@ -7,7 +7,7 @@ import { FakeCommandRunner } from "@kiln/sandbox";
 import { describe, expect, it } from "vitest";
 import { FakeForge, GitHubForge } from "./forge";
 import { KubernetesPreview, SlackChat } from "./chat";
-import { JiraTracker, LinearTracker } from "./tracker";
+import { FakeTracker, JiraTracker, LinearTracker } from "./tracker";
 import { DeliveryDedupe } from "./events";
 import { normalizeGitHub } from "./github";
 import { normalizeJira } from "./jira";
@@ -228,6 +228,18 @@ describe("trackers and chat", () => {
       { id: "OPS", name: "OPS" },
     ]);
     expect(urls[0]).toBe("https://api.atlassian.com/ex/jira/CID/rest/api/3/project/search?startAt=0&maxResults=100&orderBy=key");
+  });
+
+  it("lists the Linear teams", async () => {
+    const linear = new LinearTracker({ apiKey: "k", teamId: "team-1", fetch: fakeFetch({ graphql: { data: { teams: { nodes: [{ id: "team-1", name: "Acme" }] } } } }) });
+    expect(await linear.listScopes()).toEqual([{ id: "team-1", name: "Acme" }]);
+  });
+
+  it("lists the scopes a fake tracker was given", async () => {
+    const fake = new FakeTracker("jira");
+    expect(await fake.listScopes()).toEqual([]);
+    fake.scopes.push({ id: "FIN", name: "Finlife" });
+    expect(await fake.listScopes()).toEqual([{ id: "FIN", name: "Finlife" }]);
   });
 
   it("posts to a Slack thread", async () => {

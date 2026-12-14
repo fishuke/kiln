@@ -36,6 +36,7 @@ export default async function NewAutomation({ params, searchParams }: { params: 
       webhooks={ctx.webhooks}
       connected={ctx.connected}
       alias={ctx.alias}
+      trackerScopes={ctx.trackerScopes}
       repoBacked={ctx.repoBacked}
       runs={[]}
     />

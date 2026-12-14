@@ -45,6 +45,7 @@ export default async function AutomationDetail({ params }: Params) {
       webhooks={ctx.webhooks}
       connected={ctx.connected}
       alias={ctx.alias}
+      trackerScopes={ctx.trackerScopes}
       repoBacked={ctx.repoBacked}
       runs={runs.map((r) => ({ id: r.id, href: `/runs/${r.workItemId ?? r.id}`, startedAt: r.startedAt, finishedAt: r.finishedAt, status: r.status, costUsd: r.costUsd, title: r.title }))}
     />

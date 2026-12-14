@@ -23,6 +23,7 @@ import { toastResult } from "@/lib/toast-result";
 import { deleteAutomation, runAutomationNow, saveAutomation, setAutomationEnabled } from "../actions";
 import { RunsTable, type RunRow } from "./runs-table";
 import { TestFilterDialog } from "./test-filter-dialog";
+import type { TrackerScopes } from "@/lib/automations/scopes";
 import { TriggersCard, type TriggerContext } from "./trigger-editor";
 
 const INHERIT = "__inherit__";
@@ -115,6 +116,7 @@ export type EditorProps = {
   webhooks: { uid: string; name: string }[];
   connected: string[];
   alias: string;
+  trackerScopes?: TrackerScopes;
   runs: RunRow[];
   repoBacked: boolean;
   prefilled?: boolean;
@@ -145,8 +147,8 @@ export function AutomationEditor(p: EditorProps) {
   }, [dirty]);
 
   const ctx: TriggerContext = useMemo(
-    () => ({ factory: p.factory, repositories: p.resources.repositories, webhooks: p.webhooks, connected: p.connected, alias: p.alias, savedName: p.original ?? undefined, onTestFilter: setTesting }),
-    [p.factory, p.resources.repositories, p.webhooks, p.connected, p.alias, p.original],
+    () => ({ factory: p.factory, repositories: p.resources.repositories, webhooks: p.webhooks, connected: p.connected, alias: p.alias, trackerScopes: p.trackerScopes, savedName: p.original ?? undefined, onTestFilter: setTesting }),
+    [p.factory, p.resources.repositories, p.webhooks, p.connected, p.alias, p.trackerScopes, p.original],
   );
 
   const save = () => {

@@ -27,9 +27,22 @@ function adfMentions(node: any): string[] {
 }
 
 /**
+ * The issue's team. Jira keeps it in a custom field whose id differs per site (often
+ * `customfield_10001`), so find the custom field whose value has the shape of a team.
+ */
+function jiraTeam(fields: Payload): { id?: string; name?: string } {
+  for (const [key, v] of Object.entries(fields)) {
+    if (!key.startsWith("customfield_") || typeof v !== "object" || v === null || Array.isArray(v)) continue;
+    if (typeof v.id !== "string" || !(typeof v.title === "string" || typeof v.isShared === "boolean")) continue;
+    return { id: v.id, name: typeof v.name === "string" ? v.name : v.title };
+  }
+  return {};
+}
+
+/**
  * Jira Cloud webhooks → automation events. Assigning or mentioning the factory's app user is
  * `agent_session_created`; label additions are `issue_labeled`; status changes are
- * `status_changed` (with `status_id`). Every event carries `issue_type` (the issue type name). `comment_created` continues the work item of that issue.
+ * `status_changed` (with `status_id`). Every event carries `issue_type` (the issue type name) and the issue's team (`team_names`, `team_ids`). `comment_created` continues the work item of that issue.
  */
 export function normalizeJiraEvents(payload: Payload, deliveryId?: string, options: JiraNormalizeOptions = {}): IncomingEvent[] {
   const issue = payload.issue ?? {};
@@ -42,6 +55,7 @@ export function normalizeJiraEvents(payload: Payload, deliveryId?: string, optio
     const text = adfText(raw);
     return (options.botAccountId !== undefined && (ids.includes(options.botAccountId) || text.includes(`[~accountid:${options.botAccountId}]`))) || mentionsIn(text).some((m) => handles.includes(m));
   };
+  const team = jiraTeam(f);
   const base = {
     issueId: issue.key as string | undefined,
     issue_ids: uniq([issue.key, issue.id]),
@@ -52,6 +66,8 @@ export function normalizeJiraEvents(payload: Payload, deliveryId?: string, optio
     project_keys: uniq([f.project?.key]),
     status_id: f.status?.id,
     issue_type: f.issuetype?.name as string | undefined,
+    team_names: uniq([team.name]),
+    team_ids: uniq([team.id]),
     url: issue.self && issue.key ? `${String(issue.self).replace(/\/rest\/api\/.*$/, "")}/browse/${issue.key}` : undefined,
     author: actor.displayName ?? actor.emailAddress ?? actor.accountId,
     authorAccountId: actor.accountId,

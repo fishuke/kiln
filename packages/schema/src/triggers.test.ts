@@ -27,6 +27,13 @@ describe("trigger catalogue", () => {
     expect(msgs({ provider: "jira", event: "issue_created", filter: { issue_types: [1] } })[0]).toMatch(/strings/);
   });
 
+  it("accepts team_names and team_ids on Jira issue events", () => {
+    for (const event of ["issue_created", "issue_labeled", "status_changed", "agent_session_created"]) {
+      expect(msgs({ provider: "jira", event, filter: { team_names: ["Platform"], team_ids: { not_in: ["t-2"] } } })).toEqual([]);
+    }
+    expect(msgs({ provider: "jira", event: "issue_created", filter: { team_names: [1] } })[0]).toMatch(/strings/);
+  });
+
   it("checks matcher grammar", () => {
     expect(msgs({ provider: "github", event: "pull_request_merged", filter: { pr_numbers: ["one"] } })[0]).toMatch(/integers/);
     expect(msgs({ provider: "github", event: "issue_labeled", filter: { labels: { any: ["x"] } } })[0]).toMatch(/unknown operator any/);

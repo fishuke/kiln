@@ -383,6 +383,13 @@ describe("jira", () => {
     const mention = normalizeJiraEvents({ webhookEvent: "comment_created", issue, comment: { body: { type: "doc", content: [{ type: "paragraph", content: [{ type: "mention", attrs: { id: "bot", text: "@Kiln" } }, { type: "text", text: " investigate" }] }] } } }, "j2", { botAccountId: "bot" });
     expect(mention[0]).toMatchObject({ event: "agent_session_created", data: { text: "@Kiln investigate" } });
   });
+  it("reads the issue's team from the Team field, whichever custom field holds it", () => {
+    const team = { id: "t-1", name: "Platform", avatarUrl: "", isVisible: true, title: "Platform", isShared: true };
+    const data = (fields: Record<string, unknown>) => normalizeJiraEvents({ webhookEvent: "jira:issue_created", issue: { key: "ENG-8", fields: { summary: "S", project: { key: "ENG" }, ...fields } } }, "j3")[0]!.data;
+    expect(data({ customfield_10001: team })).toMatchObject({ team_names: ["Platform"], team_ids: ["t-1"] });
+    expect(data({ customfield_10555: team, customfield_10020: [{ id: 4, name: "Sprint 4", state: "active" }], components: [{ id: "1", name: "API" }] })).toMatchObject({ team_names: ["Platform"], team_ids: ["t-1"] });
+    expect(data({ customfield_10001: null, customfield_10030: { id: "10", value: "High", self: "https://acme.atlassian.net/x" } })).toMatchObject({ team_names: [], team_ids: [] });
+  });
   it("transitions by status name", async () => {
     const seen: Seen[] = [];
     const api = new HttpJiraCloudApi({ cloudId: "c1", accessToken: "at", fetch: fakeFetch({ "GET /transitions": { transitions: [{ id: "31", name: "Finish", to: { name: "Done" } }] }, "POST /transitions": "" }, seen) });

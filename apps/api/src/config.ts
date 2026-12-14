@@ -27,8 +27,10 @@ import {
   HttpGitHubActivity,
   HttpGitHubAppAuth,
   HttpGitHubManifests,
+  HttpJiraActivity,
   HttpJiraCloudApi,
   HttpLinearAgentApi,
+  type JiraActivityApi,
   JiraTracker,
   LinearTracker,
   parseSmtpUrl,
@@ -198,6 +200,18 @@ export function kilnFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfig 
     githubActivity,
     githubPollIntervalMs: positiveInt(env.KILN_GITHUB_POLL_INTERVAL_MS),
     githubPollLookbackMs: positiveInt(env.KILN_GITHUB_POLL_LOOKBACK_MS),
+    // Jira polling, for the same deployments: off by default, over the Jira credentials Kiln already has.
+    jiraActivity:
+      env.KILN_JIRA_POLL === "1"
+        ? () => {
+            const conn = kilnRef?.connections.get("jira");
+            return jiraActivityFromEnv(env, conn?.status === "connected" ? { cloudId: conn.installation.cloudId, accessToken: kilnRef!.connections.credentials("jira").accessToken } : undefined);
+          }
+        : undefined,
+    jiraPollIntervalMs: positiveInt(env.KILN_JIRA_POLL_INTERVAL_MS),
+    jiraPollLookbackMs: positiveInt(env.KILN_JIRA_POLL_LOOKBACK_MS),
+    jiraSiteUrl: env.JIRA_BROWSE_BASE_URL,
+    jiraBotAccountId: () => env.JIRA_BOT_ACCOUNT_ID ?? kilnRef?.secrets.getSecret("JIRA_BOT_ACCOUNT_ID") ?? (kilnRef?.connections.get("jira")?.installation.botAccountId as string | undefined),
     onGitHubApp: (app) => useGitHubApp(app),
     onGitHubAppRemoved: (slug) => dropGitHubApp(slug),
     // Studio App runs (ADR-012): their agents and workspaces come from the Studio built for this Kiln (KILN_STUDIO=1).
@@ -386,6 +400,24 @@ export function restartResumes(value: string | undefined): number | undefined {
 }
 
 /** A whole number above zero from an environment variable, else undefined (the engine's default). */
+/**
+ * Where the Jira poller reads from. In order: the site with an API token (`JIRA_BASE_URL`,
+ * `JIRA_API_TOKEN`, and `JIRA_EMAIL` for a person's token), the gateway with an access token
+ * (`JIRA_CLOUD_ID`, `JIRA_ACCESS_TOKEN`), then the Jira connection. `KILN_JIRA_POLL_PROJECTS`
+ * narrows the poll to those project keys.
+ */
+export function jiraActivityFromEnv(env: NodeJS.ProcessEnv, connection?: { cloudId?: unknown; accessToken?: string }, doFetch?: typeof fetch): JiraActivityApi | undefined {
+  const projects = (env.KILN_JIRA_POLL_PROJECTS ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+  const gateway = (cloudId: string) => `https://api.atlassian.com/ex/jira/${cloudId}`;
+  if (env.JIRA_BASE_URL && env.JIRA_API_TOKEN) {
+    const authorization = env.JIRA_EMAIL ? `Basic ${Buffer.from(`${env.JIRA_EMAIL}:${env.JIRA_API_TOKEN}`).toString("base64")}` : `Bearer ${env.JIRA_API_TOKEN}`;
+    return new HttpJiraActivity({ baseUrl: env.JIRA_BASE_URL, authorization, projects, fetch: doFetch });
+  }
+  if (env.JIRA_CLOUD_ID && env.JIRA_ACCESS_TOKEN) return new HttpJiraActivity({ baseUrl: gateway(env.JIRA_CLOUD_ID), authorization: `Bearer ${env.JIRA_ACCESS_TOKEN}`, projects, fetch: doFetch });
+  if (connection?.cloudId && connection.accessToken) return new HttpJiraActivity({ baseUrl: gateway(String(connection.cloudId)), authorization: `Bearer ${connection.accessToken}`, projects, fetch: doFetch });
+  return undefined;
+}
+
 function positiveInt(value: string | undefined): number | undefined {
   const n = Number(value);
   return Number.isInteger(n) && n > 0 ? n : undefined;

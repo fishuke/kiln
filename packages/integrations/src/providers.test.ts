@@ -7,7 +7,7 @@ import { DiscordChat, InteractionType, normalizeDiscordGateway, normalizeDiscord
 import { mentionsIn } from "./events";
 import { githubAppJwt, HttpGitHubAppAuth, normalizeGitHubEvents } from "./github";
 import { GitLabForge, normalizeGitLab, verifyGitLab } from "./gitlab";
-import { HttpJiraCloudApi, normalizeJiraEvents } from "./jira";
+import { FakeJiraActivity, HttpJiraActivity, HttpJiraCloudApi, jiraTime, normalizeJiraEvents } from "./jira";
 import { HttpLinearAgentApi, normalizeLinearEvents } from "./linear";
 import { normalizeSlackEvents, slackHomeView } from "./slack";
 import { SlackChat } from "./chat";
@@ -389,6 +389,27 @@ describe("jira", () => {
     expect(data({ customfield_10001: team })).toMatchObject({ team_names: ["Platform"], team_ids: ["t-1"] });
     expect(data({ customfield_10555: team, customfield_10020: [{ id: 4, name: "Sprint 4", state: "active" }], components: [{ id: "1", name: "API" }] })).toMatchObject({ team_names: ["Platform"], team_ids: ["t-1"] });
     expect(data({ customfield_10001: null, customfield_10030: { id: "10", value: "High", self: "https://acme.atlassian.net/x" } })).toMatchObject({ team_names: [], team_ids: [] });
+  });
+  it("searches for issues updated in the minutes since the cursor, oldest first, with their changelog", async () => {
+    const seen: Seen[] = [];
+    const issue = { id: "1", key: "ENG-1", fields: { updated: "2026-10-20T08:30:00.000+0000" } };
+    const api = new HttpJiraActivity({ baseUrl: "https://acme.atlassian.net/", authorization: "Bearer t", projects: ["ENG", "OPS"], fetch: fakeFetch({ "POST /rest/api/3/search/jql": { issues: [issue] }, "GET /rest/api/3/issue/ENG-1/comment": { comments: [{ id: "c1" }] } }, seen) });
+    expect(await api.issuesUpdatedSince(new Date("2026-10-20T08:55:30Z"), new Date("2026-10-20T09:00:00Z"))).toEqual([issue]);
+    expect(seen[0]).toMatchObject({ url: "https://acme.atlassian.net/rest/api/3/search/jql", headers: { authorization: "Bearer t" }, body: { jql: 'project in ("ENG", "OPS") AND updated >= -7m ORDER BY updated ASC', maxResults: 100, fields: ["*all"], expand: "changelog" } });
+    expect(await api.recentComments("ENG-1")).toEqual([{ id: "c1" }]);
+    expect(seen[1]!.url).toBe("https://acme.atlassian.net/rest/api/3/issue/ENG-1/comment?orderBy=-created&maxResults=20");
+    const all = new HttpJiraActivity({ baseUrl: "https://acme.atlassian.net", authorization: "Bearer t", fetch: fakeFetch({ "POST /search/jql": { issues: [] } }, seen) });
+    await all.issuesUpdatedSince(new Date("2026-10-20T09:00:00Z"), new Date("2026-10-20T09:00:00Z"));
+    expect((seen[2]!.body as { jql: string }).jql).toBe("updated >= -2m ORDER BY updated ASC");
+    expect(() => new HttpJiraActivity({ baseUrl: "https://acme.atlassian.net", authorization: "Bearer t", projects: ['ENG") OR project = "X'] })).toThrow(/project key/);
+  });
+  it("reads Jira's times, and the fake lists issues updated since a time, oldest first", async () => {
+    expect(jiraTime("2026-10-20T10:40:00.000+0200")).toBe(Date.parse("2026-10-20T08:40:00Z"));
+    expect(jiraTime(undefined)).toBe(0);
+    const fake = new FakeJiraActivity({ issues: [{ key: "B", fields: { updated: "2026-10-20T08:50:00.000+0000" } }, { key: "A", fields: { updated: "2026-10-20T08:40:00.000+0000" } }, { key: "OLD", fields: { updated: "2026-10-20T07:00:00.000+0000" } }], comments: { A: [{ id: "c" }] } });
+    expect((await fake.issuesUpdatedSince(new Date("2026-10-20T08:00:00Z"), new Date("2026-10-20T09:00:00Z"))).map((i) => i.key)).toEqual(["A", "B"]);
+    expect(await fake.recentComments("A")).toEqual([{ id: "c" }]);
+    expect(await fake.recentComments("B")).toEqual([]);
   });
   it("transitions by status name", async () => {
     const seen: Seen[] = [];

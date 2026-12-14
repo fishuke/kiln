@@ -15,12 +15,14 @@ import type {
   GitHubActivityApi,
   GitHubAppCredentials,
   GitHubManifestClient,
+  JiraActivityApi,
   Mailer,
   PreviewProvider,
   RepoRef,
   Tracker,
 } from "@kiln/integrations";
 import { GitHubPoller } from "./github-poll";
+import { JiraPoller } from "./jira-poll";
 import { isActive } from "./state";
 import { ConnectionService, IdentityService } from "./connections";
 import { SessionFollowThrough } from "./session-follow-through";
@@ -211,6 +213,16 @@ export type KilnOptions = {
   githubPollIntervalMs?: number;
   /** How far the first poll of a repository looks back (KILN_GITHUB_POLL_LOOKBACK_MS; default 1 h). */
   githubPollLookbackMs?: number;
+  /** Jira activity source for polling when Jira cannot deliver webhooks; answers nothing while Jira is not connected. */
+  jiraActivity?: () => JiraActivityApi | undefined;
+  /** How often the Jira poller runs (KILN_JIRA_POLL_INTERVAL_MS; default 60 s). */
+  jiraPollIntervalMs?: number;
+  /** How far the first Jira poll looks back (KILN_JIRA_POLL_LOOKBACK_MS; default 1 h). */
+  jiraPollLookbackMs?: number;
+  /** Atlassian account id of the factory's Jira user, for polled events. */
+  jiraBotAccountId?: () => string | undefined;
+  /** The Jira site (JIRA_BROWSE_BASE_URL), for issue links in polled events when the API is the gateway. */
+  jiraSiteUrl?: string;
 };
 
 /** The composition root: every service, wired to one store, bus and clock. */
@@ -266,6 +278,8 @@ export class Kiln {
   readonly integrations: IntegrationHub;
   /** GitHub activity poller (ADR-023); present only when `githubActivity` is configured. */
   readonly githubPoll?: GitHubPoller;
+  /** Jira activity poller; present only when `jiraActivity` is configured. */
+  readonly jiraPoll?: JiraPoller;
 
   // platform: identity, teams, settings, credentials
   readonly users: UserService;
@@ -354,6 +368,7 @@ export class Kiln {
     this.webhookSources = new WebhookSourceService(this);
     this.integrations = new IntegrationHub(this, options.adapters);
     if (options.githubActivity) this.githubPoll = new GitHubPoller(this, options.githubActivity, { intervalMs: options.githubPollIntervalMs, lookbackMs: options.githubPollLookbackMs });
+    if (options.jiraActivity) this.jiraPoll = new JiraPoller(this, options.jiraActivity, { intervalMs: options.jiraPollIntervalMs, lookbackMs: options.jiraPollLookbackMs, botAccountId: options.jiraBotAccountId, siteUrl: options.jiraSiteUrl });
 
     // Routing labels on the factory's repositories, PR attribution and Linear session progress.
     this.bus.subscribe("definition.applied", async (e) => {
@@ -551,6 +566,7 @@ export class Kiln {
     await this.gates.tick();
     await this.automations.tick();
     if (this.githubPoll) await this.githubPoll.tick().catch((err) => this.audit("kiln", "github_poll.failed", "github", { error: err instanceof Error ? err.message : String(err) }));
+    if (this.jiraPoll) await this.jiraPoll.tick().catch((err) => this.audit("kiln", "jira_poll.failed", "jira", { error: err instanceof Error ? err.message : String(err) }));
     this.workers.tick();
     for (const f of this.defs.list()) if (f.migration) await this.editor.completeMigration(f.id).catch(() => false);
     await this.notifications.tick();

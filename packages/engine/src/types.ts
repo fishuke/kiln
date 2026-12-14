@@ -594,4 +594,6 @@ export const C = {
   personTokens: "person_tokens",
   /** Per-repository GitHub poll cursors (last-seen update times and ETags) when webhooks can't be delivered (ADR-023). */
   githubPollCursors: "github_poll_cursors",
+  /** The Jira poll cursor (newest issue update time seen) when webhooks can't be delivered (ADR-023). */
+  jiraPollCursors: "jira_poll_cursors",
 } as const;

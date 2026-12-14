@@ -168,6 +168,67 @@ export class HttpJiraCloudApi implements JiraCloudApi {
   }
 }
 
+// ---------------------------------------------------------------------------------------------
+// Jira activity, read by polling when Jira cannot deliver webhooks (ADR-023 applied to Jira)
+
+/** Milliseconds of a Jira time (`2026-10-20T10:40:00.000+0200`); 0 when missing or unreadable. */
+export function jiraTime(value: unknown): number {
+  const ms = Date.parse(String(value ?? "").replace(/([+-]\d{2})(\d{2})$/, "$1:$2"));
+  return Number.isNaN(ms) ? 0 : ms;
+}
+
+export interface JiraActivityApi {
+  /** Up to 100 issues updated at or after `since`, oldest update first, with all fields and `changelog.histories`. */
+  issuesUpdatedSince(since: Date, now: Date): Promise<Payload[]>;
+  /** The newest comments of one issue (at most 20). */
+  recentComments(issueKey: string): Promise<Payload[]>;
+}
+
+export class HttpJiraActivity implements JiraActivityApi {
+  /**
+   * `baseUrl` is the Jira site or the `https://api.atlassian.com/ex/jira/<cloudId>` gateway;
+   * `authorization` is the whole header value. `projects` narrows the search to those project keys.
+   */
+  constructor(private readonly options: { baseUrl: string; authorization: string; projects?: string[]; fetch?: Fetch }) {
+    const bad = (options.projects ?? []).find((p) => !/^[A-Za-z][A-Za-z0-9_]*$/.test(p));
+    if (bad !== undefined) throw new Error(`${JSON.stringify(bad)} is not a Jira project key`);
+  }
+
+  private api<T>(method: string, path: string, body?: unknown): Promise<T> {
+    // `accept-language` keeps Jira from answering in the language Node's `Accept-Language: *` picks.
+    return jsonRequest<T>("Jira", this.options.fetch ?? fetch, method, `${this.options.baseUrl.replace(/\/$/, "")}/rest/api/3${path}`, { authorization: this.options.authorization, "accept-language": "en" }, body);
+  }
+
+  async issuesUpdatedSince(since: Date, now: Date) {
+    // A relative time does not depend on the Jira user's time zone, as an absolute JQL time does.
+    // Two extra minutes cover clock differences; the poller drops what it has already seen.
+    const minutes = Math.max(0, Math.ceil((now.getTime() - since.getTime()) / 60_000)) + 2;
+    const projects = this.options.projects ?? [];
+    const scope = projects.length ? `project in (${projects.map((p) => `"${p}"`).join(", ")}) AND ` : "";
+    const r = await this.api<{ issues?: Payload[] }>("POST", "/search/jql", { jql: `${scope}updated >= -${minutes}m ORDER BY updated ASC`, maxResults: 100, fields: ["*all"], expand: "changelog" });
+    return r?.issues ?? [];
+  }
+
+  async recentComments(issueKey: string) {
+    const r = await this.api<{ comments?: Payload[] }>("GET", `/issue/${encodeURIComponent(issueKey)}/comment?orderBy=-created&maxResults=20`);
+    return r?.comments ?? [];
+  }
+}
+
+export class FakeJiraActivity implements JiraActivityApi {
+  readonly searches: { since: string }[] = [];
+  readonly commentCalls: string[] = [];
+  constructor(private readonly data: { issues?: Payload[]; comments?: Record<string, Payload[]> } = {}) {}
+  async issuesUpdatedSince(since: Date, _now?: Date) {
+    this.searches.push({ since: since.toISOString() });
+    return (this.data.issues ?? []).filter((i) => jiraTime(i.fields?.updated) >= since.getTime()).sort((a, b) => jiraTime(a.fields?.updated) - jiraTime(b.fields?.updated));
+  }
+  async recentComments(issueKey: string) {
+    this.commentCalls.push(issueKey);
+    return this.data.comments?.[issueKey] ?? [];
+  }
+}
+
 export const JIRA_SCOPES = ["read:jira-work", "write:jira-work", "read:jira-user", "manage:jira-webhook", "offline_access"];
 
 export function jiraAuthorizeUrl(input: { clientId: string; redirectUri: string; state: string; scopes?: string[] }) {

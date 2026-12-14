@@ -25,6 +25,28 @@ integrations:
 
 For the tracker features below (comments, states, planning), Kiln reads `JIRA_BASE_URL`, `JIRA_API_TOKEN`, `JIRA_PROJECT_KEY` and optionally `JIRA_EMAIL` and `JIRA_BROWSE_BASE_URL`, and calls Jira's REST API v3. The auth depends on the credential: with `JIRA_EMAIL` set, Kiln uses basic auth (`email:token`) against the site in `JIRA_BASE_URL`; with no email, the token is sent as a Bearer, so point `JIRA_BASE_URL` at the `https://api.atlassian.com/ex/jira/<cloudId>` gateway and set `JIRA_BROWSE_BASE_URL` to the site (e.g. `https://your-site.atlassian.net`) for issue links. A service-account API token is a Bearer token for the gateway, so leave `JIRA_EMAIL` unset for one. With `JIRA_CLOUD_ID` and `JIRA_ACCESS_TOKEN` (or the OAuth connection), Kiln can also comment, transition and change labels through the Atlassian API. Jira set up this way counts as connected in the factory wizard and factory settings, which list its projects for you to pick (`GET /api/v1/tracker/scopes`).
 
+## Polling instead of webhooks
+
+Some deployments can only reach out: Kiln connects to Jira, but Jira cannot connect back, so its webhook never arrives. Set `KILN_JIRA_POLL=1` and Kiln reads Jira activity by polling instead, and feeds it into the same pipeline as the webhook, so the events and filters below work the same. Polling is off by default, and the webhook keeps working next to it.
+
+Each poll asks Jira for the issues updated since the last poll, with their changelog, and reads the newest comments of each. A new issue, each changelog entry and each new comment becomes one event, emitted once. Kiln keeps the time of the newest update it saw in its store.
+
+Polling uses the Jira credentials Kiln already has, in this order: `JIRA_BASE_URL` with `JIRA_API_TOKEN` (and `JIRA_EMAIL`), `JIRA_CLOUD_ID` with `JIRA_ACCESS_TOKEN`, then the OAuth connection. Kiln needs outbound access to that address only. When `JIRA_BASE_URL` is the `api.atlassian.com` gateway, set `JIRA_BROWSE_BASE_URL` to the site so that issue links point there.
+
+| Variable | Notes |
+| --- | --- |
+| `KILN_JIRA_POLL` | `1` turns polling on. Default off. |
+| `KILN_JIRA_POLL_INTERVAL_MS` | How often to poll, in milliseconds (default 60000). |
+| `KILN_JIRA_POLL_LOOKBACK_MS` | How far the first poll looks back, in milliseconds (default 3600000, one hour). |
+| `KILN_JIRA_POLL_PROJECTS` | Comma-separated project keys to read (`ENG,OPS`). Default: every project the credentials can see. |
+
+Polling has limits that the webhook does not:
+
+- An event arrives up to one interval late.
+- An event carries the issue as it is when Kiln reads it, not as it was when the change happened. A label filter sees the labels the issue has now.
+- One poll reads at most 100 issues. A busier site catches up over the next polls; set `KILN_JIRA_POLL_PROJECTS` to keep the poll small.
+- A comment is missed when more than 20 newer comments land on its issue between two polls.
+
 ## Starting work
 
 | Event | Fires when |

@@ -3343,7 +3343,9 @@ Claude Code and Codex can both run on Amazon Bedrock. Store a Bedrock API key (`
 | Harness | What Kiln does | Model |
 | --- | --- | --- |
 | Claude Code | Sets `CLAUDE_CODE_USE_BEDROCK=1` with the AWS variables. | An alias such as `opus` or `sonnet`, a Claude model ID, or a Bedrock inference profile ID such as `eu.anthropic.claude-sonnet-4-6`. Claude Code picks the inference profile prefix (`eu.`, `us.`) from the region. |
-| Codex | Without an OpenAI key or ChatGPT login, runs Codex with its own Bedrock provider: `amazon-bedrock` (Mantle) for an `openai.*` model, else `amazon-bedrock-runtime` with hosted web search off. | A Mantle ID such as `openai.gpt-6-sol`, or an inference profile ID such as `global.openai.gpt-6-sol`. |
+| Codex | Without an OpenAI key or ChatGPT login, runs Codex with its own Bedrock provider: `amazon-bedrock` (Mantle) for an `openai.*` model, else `amazon-bedrock-runtime` with hosted web search off. | A Mantle ID such as `openai.gpt-6.3-astra`, or an inference profile ID such as `global.openai.gpt-6.3-astra`. The model picker offers both for GPT-6.3 Astra; type any other ID. |
+
+A Mantle ID works only in a region that serves the model on Mantle. At its launch GPT-6.3 Astra is on Mantle in `us-east-1` only; in another region use the `global.` profile, which can process requests outside your region. Check the model's Bedrock model card for the current regions.
 
 A run with Bedrock credentials may reach `bedrock-runtime.<region>.amazonaws.com`, `bedrock.<region>.amazonaws.com` and `bedrock-mantle.<region>.api.aws` for its region (`AWS_REGION`, else `AWS_DEFAULT_REGION`, else `us-east-1`). You don't add them to the egress allowlist yourself.
 

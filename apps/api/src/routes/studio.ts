@@ -195,6 +195,12 @@ export function studioEnabled(): boolean {
 const services = new WeakMap<Kiln, Studio | null>();
 const overrides = new WeakMap<Kiln, Partial<StudioOptions>>();
 
+/** Whether this server runs Studio (KILN_STUDIO=1 and a sandbox backend), without building it. The web app hides Studio otherwise. */
+export function studioAvailable(kiln: Kiln): boolean {
+  if (services.has(kiln)) return services.get(kiln) != null;
+  return studioEnabled() && Boolean(kiln.sandboxes[kiln.options.defaultBackend ?? "docker"] ?? overrides.get(kiln)?.sandboxes);
+}
+
 /** Override Studio's options for a `Kiln` before its first use (tests). Studio still needs KILN_STUDIO=1. */
 export function configureStudio(kiln: Kiln, options: Partial<StudioOptions>) {
   overrides.set(kiln, options);

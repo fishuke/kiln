@@ -10,3 +10,11 @@ export function studioFakeEnabled(): boolean {
 export function studioContextEnabled(env: Record<string, string | undefined> = process.env): boolean {
   return env.KILN_STUDIO_CONTEXT === "1";
 }
+
+/**
+ * Whether to show Studio: the API's /me says the server runs it (KILN_STUDIO=1 and a sandbox
+ * backend), or the development fake is on. An older API that does not say counts as off.
+ */
+export function studioShown(me: { features?: { studio?: boolean } } | undefined, fake = studioFakeEnabled()): boolean {
+  return fake || me?.features?.studio === true;
+}

@@ -119,6 +119,13 @@ describe("Studio API", () => {
     const res = await app.request("/api/v1/studio/apps");
     expect(res.status).toBe(503);
     expect(await res.json()).toMatchObject({ error: "Studio is not enabled on this server (KILN_STUDIO=1)" });
+    // The web app hides Studio when /me says it is off.
+    expect(await (await app.request("/api/v1/me")).json()).toMatchObject({ features: { studio: false } });
+  });
+
+  it("tells the web app Studio is on through /me", async () => {
+    const { app } = setup();
+    expect(await (await app.request("/api/v1/me")).json()).toMatchObject({ features: { studio: true } });
   });
 
   it("changes the ship mode only through ship-mode, within the App policy's cap", async () => {

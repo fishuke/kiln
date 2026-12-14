@@ -44,6 +44,8 @@ export type Me = {
   /** Listed in KILN_ADMIN_EMAILS (or the bootstrap admin): sees the server page. */
   serverAdmin?: boolean;
   factoryRoles: Record<string, FactoryRole>;
+  /** Optional parts of this server: `studio` is true when it runs Studio (KILN_STUDIO=1 and a sandbox backend). */
+  features?: { studio: boolean };
 };
 export type ServerStats = {
   at: string;

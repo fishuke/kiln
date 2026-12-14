@@ -145,11 +145,16 @@ export function CreateWizard({ connections, takenAliases, templates, team, user 
     if (d) {
       applyDraft(
         d,
-        { step: setStep, forge: setForge, repos: setRepos, name: setName, alias: setAlias, aliasTouched: setAliasTouched, description: setDescription, avatarKey: setAvatarKey, flow: setFlow, agents: setAgents, chat: setChat, tracker: setTracker, selfImprovement: setSelfImprovement, preset: setPreset, models: setModels, automations: setAutomations, enableLearning: setEnableLearning, firstTask: setFirstTask },
+        { step: setStep, forge: setForge, repos: setRepos, name: setName, alias: setAlias, aliasTouched: setAliasTouched, description: setDescription, avatarKey: setAvatarKey, flow: setFlow, agents: setAgents,
+          // A draft may have picked an integration before leaving to connect it; keep it only if that worked.
+          chat: (v: WizardInput["chat"]) => setChat(v.filter((x) => conn(x.type))),
+          tracker: (v: WizardInput["tracker"]) => setTracker(v && conn(v.type) ? v : null),
+          selfImprovement: setSelfImprovement, preset: setPreset, models: setModels, automations: setAutomations, enableLearning: setEnableLearning, firstTask: setFirstTask },
         STEPS.length,
       );
     }
     setRestored(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
   useEffect(() => {
     if (restored && key) saveDraft(localStorage, key, draft(), Date.now());
@@ -455,7 +460,12 @@ export function CreateWizard({ connections, takenAliases, templates, team, user 
                       )}
                     </div>
                     {!conn(c.id) && <ConnectButton provider={c.id} connected={false} onLeave={() => keepDraft({ chat: on ? chat : [...chat, { type: c.id, channels: [] }] })} />}
-                    <Switch checked={!!on} onCheckedChange={(v) => setChat(v ? [...chat, { type: c.id, channels: [] }] : chat.filter((x) => x.type !== c.id))} aria-label={`Use ${c.label}`} />
+                    <Switch
+                      checked={!!on}
+                      disabled={!conn(c.id)}
+                      onCheckedChange={(v) => setChat(v ? [...chat, { type: c.id, channels: [] }] : chat.filter((x) => x.type !== c.id))}
+                      aria-label={`Use ${c.label}`}
+                    />
                   </OptionCard>
                 );
               })}
@@ -473,7 +483,7 @@ export function CreateWizard({ connections, takenAliases, templates, team, user 
               ).map(([id, label, Icon, pick]) => {
                 const on = tracker?.type === id;
                 return (
-                  <OptionCard key={id} selected={on} onClick={() => setTracker(on ? null : { type: id, keys: [] })}>
+                  <OptionCard key={id} selected={on} onClick={() => conn(id) && setTracker(on ? null : { type: id, keys: [] })}>
                     <Icon className="size-9" />
                     <div className="min-w-0 flex-1">
                       <div className="font-semibold">{label}</div>

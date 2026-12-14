@@ -263,6 +263,22 @@ export class JiraTracker implements Tracker {
     await this.api("POST", `/issue/${encodeURIComponent(id)}/transitions`, { transition: { id: t.id } });
   }
 
+  /**
+   * Project keys this token can see, for the factory wizard's project picker (GET /api/v1/tracker/scopes).
+   * Stops after 1,000 projects.
+   */
+  async listScopes(): Promise<{ id: string; name: string }[]> {
+    const out: { id: string; name: string }[] = [];
+    for (let startAt = 0; startAt < 1000; ) {
+      const page = await this.api<{ values?: { key: string }[]; isLast?: boolean } | undefined>("GET", `/project/search?startAt=${startAt}&maxResults=100&orderBy=key`);
+      const values = page?.values ?? [];
+      out.push(...values.map((p) => ({ id: p.key, name: p.key })));
+      if (page?.isLast !== false || values.length === 0) break;
+      startAt += values.length;
+    }
+    return out;
+  }
+
   async listRecent(limit = 50) {
     const r = await this.api<{ issues: Record<string, any>[] }>("POST", "/search/jql", {
       jql: `project = ${this.options.projectKey} ORDER BY created DESC`,

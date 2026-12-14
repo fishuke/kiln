@@ -212,6 +212,24 @@ describe("trackers and chat", () => {
     expect(hdr[1]!.authorization).toBe(`Basic ${Buffer.from("a@acme.test:tok").toString("base64")}`);
   });
 
+  it("lists Jira projects page by page for the factory wizard", async () => {
+    const urls: string[] = [];
+    const pages: Record<string, unknown> = {
+      "0": { values: [{ id: "1", key: "ENG", name: "Engineering" }], isLast: false },
+      "1": { values: [{ id: "2", key: "OPS", name: "Operations" }], isLast: true },
+    };
+    const fetch: any = (url: string) => {
+      urls.push(url);
+      return Promise.resolve({ ok: true, status: 200, json: async () => pages[new URL(url).searchParams.get("startAt")!] });
+    };
+    const jira = new JiraTracker({ baseUrl: "https://api.atlassian.com/ex/jira/CID", apiToken: "tok", projectKey: "ENG", fetch });
+    expect(await jira.listScopes()).toEqual([
+      { id: "ENG", name: "ENG" },
+      { id: "OPS", name: "OPS" },
+    ]);
+    expect(urls[0]).toBe("https://api.atlassian.com/ex/jira/CID/rest/api/3/project/search?startAt=0&maxResults=100&orderBy=key");
+  });
+
   it("posts to a Slack thread", async () => {
     const seen: { url: string; method: string; body?: any }[] = [];
     const slack = new SlackChat({ botToken: "x", fetch: fakeFetch({ "chat.postMessage": { ok: true, ts: "1.2" } }, seen) });

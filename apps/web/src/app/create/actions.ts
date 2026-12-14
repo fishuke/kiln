@@ -82,6 +82,11 @@ export async function testConnections(types: string[]): Promise<ConnectionCheck[
       out.push({ type, label, status: "missing", detail: "Not connected in this workspace yet." });
       continue;
     }
+    // Configured with environment variables: there is no connection to test, and the server uses it.
+    if (conn.env) {
+      out.push({ type, label, status: "ok", detail: "Configured on server" });
+      continue;
+    }
     try {
       const r = await api.testConnection(conn.provider);
       out.push(r.ok ? { type, label, status: "ok", detail: conn.account ?? conn.name } : { type, label, status: "failed", detail: r.message });

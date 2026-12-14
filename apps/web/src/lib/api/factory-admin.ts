@@ -8,19 +8,34 @@ import { api, safe } from "@/lib/kiln";
 
 /* ---------- Platform registries ---------- */
 
-/** A connected workspace provider. Connections are keyed by provider, so `id` is the provider. */
-export type Connection = { id: string; provider: string; name?: string; account?: string; status: string };
+/**
+ * A connected workspace provider. Connections are keyed by provider, so `id` is the provider.
+ * `env`: configured with environment variables on the server rather than through the Integrations page.
+ */
+export type Connection = { id: string; provider: string; name?: string; account?: string; status: string; env?: boolean };
 export type TeamSecret = { name: string; description?: string; type?: string; scope?: string; updatedAt?: string };
 export type ChannelOption = { id: string; name: string };
 export type OptionKind = "channels" | "teams" | "projects" | "repositories" | "orgs";
 
+/** Providers the server can be configured with through environment variables (GET /api/v1/integrations names them). */
+const SERVER_PROVIDERS = new Set(["github", "gitlab", "azure_devops", "bitbucket", "linear", "jira", "slack", "discord", "teams"]);
+
+/**
+ * Connected providers: those connected on the Integrations page, plus those the server is configured
+ * with through environment variables (such as Jira with JIRA_BASE_URL and JIRA_API_TOKEN), which work
+ * the same for a factory.
+ */
 export async function listConnections(): Promise<Connection[]> {
-  const rows = await safe(() => api.connections(), []);
-  return rows.flatMap((r) =>
+  const [rows, server] = await Promise.all([safe(() => api.connections(), []), safe(() => api.integrations(), null)]);
+  const connected: Connection[] = rows.flatMap((r) =>
     r.connection?.status === "connected"
       ? [{ id: r.provider, provider: r.provider, name: r.label, account: r.connection.account?.name, status: r.connection.status }]
       : [],
   );
+  const env = [server?.forge, server?.tracker, server?.chat]
+    .filter((p): p is string => !!p && SERVER_PROVIDERS.has(p) && !connected.some((c) => c.provider === p))
+    .map((p): Connection => ({ id: p, provider: p, name: p, account: "Configured on server", status: "connected", env: true }));
+  return [...connected, ...env];
 }
 
 export const listMcpServers = async () => (await safe(() => api.mcpServers(), null))?.servers ?? [];

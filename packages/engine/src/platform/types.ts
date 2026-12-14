@@ -148,7 +148,7 @@ export type ManagedSecret = {
 
 export type SecretMeta = Omit<ManagedSecret, "value">;
 
-export const BUILTIN_MCP = ["linear", "slack", "jira", "github", "discord", "grafana"] as const;
+export const BUILTIN_MCP = ["linear", "slack", "jira", "github", "discord", "grafana", "aikido"] as const;
 export type BuiltinMcp = (typeof BUILTIN_MCP)[number];
 
 export type McpServer = {

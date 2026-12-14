@@ -14,8 +14,11 @@ export type HarnessMcpServer =
 
 type ServerShape = Pick<McpServer, "command" | "args" | "env" | "url" | "headers">;
 
-/** Built-in integration servers, referenced as `kiln_id` (or by name). They appear once their credentials exist. */
-export const BUILTIN_MCP_SERVERS: Record<BuiltinMcp, ServerShape & { description: string }> = {
+/**
+ * Built-in integration servers, referenced as `kiln_id` (or by name). They appear once their credentials exist.
+ * `egress` lists hosts a run that gets the server must reach and that no secret names.
+ */
+export const BUILTIN_MCP_SERVERS: Record<BuiltinMcp, ServerShape & { description: string; egress?: string[] }> = {
   linear: { description: "Linear issues and projects", url: "https://mcp.linear.app/mcp", headers: { Authorization: "Bearer {{LINEAR_API_KEY}}" } },
   slack: { description: "Slack channels and threads", command: "npx", args: ["-y", "@modelcontextprotocol/server-slack"], env: { SLACK_BOT_TOKEN: "{{SLACK_BOT_TOKEN}}" } },
   jira: { description: "Jira issues", command: "uvx", args: ["mcp-atlassian"], env: { JIRA_URL: "{{JIRA_BASE_URL}}", JIRA_USERNAME: "{{JIRA_EMAIL}}", JIRA_API_TOKEN: "{{JIRA_API_TOKEN}}" } },
@@ -27,6 +30,14 @@ export const BUILTIN_MCP_SERVERS: Record<BuiltinMcp, ServerShape & { description
     command: "mcp-grafana",
     args: ["--disable-write", "--usage-stats", "disabled"],
     env: { GRAFANA_URL: "{{GRAFANA_URL}}", GRAFANA_SERVICE_ACCOUNT_TOKEN: "{{GRAFANA_SERVICE_ACCOUNT_TOKEN}}" },
+  },
+  // Aikido's own server, in the runner image. It calls the API host of the token's region, and its first scan
+  // downloads the opengrep and checkov scanners from GitHub releases.
+  aikido: {
+    description: "Aikido code, secrets, IaC and dependency scans",
+    command: "aikido-mcp",
+    env: { AIKIDO_API_KEY: "{{AIKIDO_API_KEY}}" },
+    egress: ["ide.aikido.dev", "bg.us.aikido.dev", "bg.me.aikido.dev", "bg.au.aikido.dev", "github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"],
   },
 };
 
@@ -53,7 +64,7 @@ export class McpRegistry {
   constructor(private readonly k: Kiln) {}
 
   /** A built-in server's shape; GitHub's follows the configured GitHub host. */
-  private builtin(id: string): (ServerShape & { description: string }) | undefined {
+  private builtin(id: string): (ServerShape & { description: string; egress?: string[] }) | undefined {
     if (!(BUILTIN_MCP as readonly string[]).includes(id)) return undefined;
     const s = BUILTIN_MCP_SERVERS[id as BuiltinMcp];
     return id === "github" ? { ...s, url: githubMcpUrl(this.k.options.githubUrl) } : s;
@@ -221,8 +232,8 @@ export class McpRegistry {
   }
 
   /**
-   * Hosts a run must reach for the servers it gets: a URL server's own host, and the host of every
-   * URL-valued secret a server uses (such as JIRA_BASE_URL). Servers the run skips add none.
+   * Hosts a run must reach for the servers it gets: a URL server's own host, the host of every
+   * URL-valued secret a server uses (such as JIRA_BASE_URL), and a built-in's own `egress`. Servers the run skips add none.
    */
   hosts(teamId: string | undefined, refs: string[], secrets: SecretResolver): string[] {
     const hosts = new Set<string>();
@@ -246,6 +257,7 @@ export class McpRegistry {
       const values = placeholders(shape).map((n) => secrets.get(n));
       if (values.some((v) => v === undefined)) continue;
       for (const v of values) hostOf(v!);
+      for (const h of this.builtin(ref)?.egress ?? []) hosts.add(h);
     }
     return [...hosts];
   }

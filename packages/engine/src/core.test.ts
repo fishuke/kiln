@@ -396,6 +396,30 @@ describe("default runner image", () => {
     expect((harness.started[1]!.mcpServers ?? []).map((s) => s.name)).not.toContain("jira");
   });
 
+  it("gives a run Aikido's scanner with its token, and lets it reach Aikido and the scanner downloads (#89)", async () => {
+    const egress: string[][] = [];
+    const local = new FakeSandboxProvider();
+    const recording: SandboxProvider = {
+      name: "docker",
+      create: (spec) => (egress.push(spec.runner.egress ?? []), local.create({ ...spec, runner: { ...spec.runner, backend: "docker" } })),
+      resume: (ref, spec, store) => local.resume(ref, spec, store),
+    };
+    const harness = new FakeHarness(async () => ({ summary: "done" }));
+    const { kiln } = createTestKiln({ sandboxes: { docker: recording }, defaultBackend: "docker", harness: () => harness, defaultMcps: ["aikido"] });
+    const team = kiln.teams.ensureDefaultTeam();
+    const sha = kiln.defs.require("webapp").appliedSha!;
+    // Given no Aikido token, a run gets no Aikido server and no Aikido hosts
+    await kiln.runs.execute({ factory: "webapp", sha, agent: "implement", prompt: "x", push: false });
+    expect((harness.started[0]!.mcpServers ?? []).map((s) => s.name)).not.toContain("aikido");
+    expect(egress[0]).not.toContain("ide.aikido.dev");
+    // When the token exists, the run gets the server in the runner image, and every Aikido region and the scanner downloads are reachable
+    kiln.vault.set({ scope: "team", owner: team.id, name: "AIKIDO_API_KEY", value: "aik_test" }, "a");
+    expect(kiln.mcp.builtins(team.id).find((b) => b.kiln_id === "aikido")).toMatchObject({ connected: true });
+    await kiln.runs.execute({ factory: "webapp", sha, agent: "implement", prompt: "x", push: false });
+    expect((harness.started[1]!.mcpServers ?? []).find((s) => s.name === "aikido")).toMatchObject({ command: "aikido-mcp", env: { AIKIDO_API_KEY: "aik_test" } });
+    for (const host of ["ide.aikido.dev", "bg.us.aikido.dev", "bg.me.aikido.dev", "bg.au.aikido.dev", "github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"]) expect(egress[1]).toContain(host);
+  });
+
   it("lets a run reach a URL written into a command server's env or args, such as a self-hosted SigNoz (#51)", async () => {
     const egress: string[][] = [];
     const local = new FakeSandboxProvider();

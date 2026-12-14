@@ -36,6 +36,8 @@ For the tracker features below (comments, states, planning), Kiln reads `JIRA_BA
 
 Filter on `project_keys`, `labels`, `issue_types` and the team (`team_names`, `team_ids`); sessions also take `keywords` (case-insensitive), and `status_changed` takes `status_ids`. `issue_types` matches the issue type name (`issue.fields.issuetype.name`, such as `Bug` or `Service Issue`), case-insensitively. `team_names` matches the name in the issue's Team field, case-insensitively, and `team_ids` matches the team's id, which stays the same when the team is renamed. An issue with no team never matches a trigger that names teams. See [Automation triggers](../configuration/automation-triggers.md).
 
+`project_keys` takes the project key (`ENG`), not the project name or a board. In the trigger editor, the Projects picker lists the keys of the projects the Jira credentials can see. If it lists nothing, type the key.
+
 ```markdown
 ---
 triggers:

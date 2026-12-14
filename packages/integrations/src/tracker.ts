@@ -19,11 +19,17 @@ export interface Tracker {
   comment(id: string, body: string): Promise<{ id: string }>;
   setState(id: string, state: IssueState): Promise<void>;
   listRecent(limit?: number): Promise<TrackerIssue[]>;
+  /** The projects (Jira) or teams (Linear) the credentials can see, for pickers. */
+  listScopes?(): Promise<TrackerScope[]>;
 }
+
+/** A Jira project (`id` is its key) or a Linear team. */
+export type TrackerScope = { id: string; name: string };
 
 export class FakeTracker implements Tracker {
   readonly issues: TrackerIssue[] = [];
   readonly comments: { issueId: string; body: string }[] = [];
+  readonly scopes: TrackerScope[] = [];
 
   constructor(
     readonly name: "linear" | "jira" | "fake" = "fake",
@@ -63,6 +69,10 @@ export class FakeTracker implements Tracker {
 
   async listRecent(limit = 50) {
     return this.issues.slice(-limit).reverse();
+  }
+
+  async listScopes() {
+    return [...this.scopes];
   }
 }
 
@@ -165,6 +175,11 @@ export class LinearTracker implements Tracker {
       { team: this.options.teamId, n: limit },
     );
     return data.issues.nodes.map((i) => this.toIssue(i));
+  }
+
+  async listScopes(): Promise<TrackerScope[]> {
+    const data = await this.gql<{ teams: { nodes: TrackerScope[] } }>(`query { teams(first: 250) { nodes { id name } } }`, {});
+    return data.teams.nodes.map((t) => ({ id: t.id, name: t.name }));
   }
 }
 

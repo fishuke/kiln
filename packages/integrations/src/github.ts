@@ -321,6 +321,9 @@ export class HttpGitHubAppAuth implements GitHubAppAuth {
 /** A conditional-GET result: the parsed list, the new ETag, and whether GitHub answered 304. */
 export type GitHubActivityPage = { items: Payload[]; etag?: string; notModified?: boolean };
 
+/** What an owner's rate limit said last: its size, what is left, and when it resets (epoch ms). */
+export type GitHubRateLimit = { limit: number; remaining: number; resetAt: number };
+
 /**
  * Reads a GitHub App's repositories and the issues, pull requests, comments, reviews and issue
  * events that changed since a timestamp. One external system, one interface, one Fake (see `FakeGitHubActivity`).
@@ -341,11 +344,28 @@ export interface GitHubActivityApi {
   reviewsFor(repo: { owner: string; name: string }, pull: number): Promise<Payload[]>;
   /** The repository's issue events (labeled, assigned, …), newest first (the REST endpoint takes no `since`). */
   issueEvents(repo: { owner: string; name: string }, etag?: string): Promise<GitHubActivityPage>;
+  /** The rate limit of an owner's installation as of the last answer; undefined before the first one. */
+  rateLimit(owner: string): GitHubRateLimit | undefined;
 }
 
 /** Talks to GitHub REST with per-owner installation tokens from the connected GitHub App(s). */
 export class HttpGitHubActivity implements GitHubActivityApi {
-  constructor(private readonly options: { apps: () => HttpGitHubAppAuth[]; baseUrl?: string; fetch?: Fetch }) {}
+  private readonly limits = new Map<string, GitHubRateLimit>();
+
+  constructor(private readonly options: { apps: () => HttpGitHubAppAuth[]; baseUrl?: string; fetch?: Fetch; now?: () => number }) {}
+
+  rateLimit(owner: string) {
+    return this.limits.get(owner.toLowerCase());
+  }
+
+  /** Every answer carries the limit; a secondary limit only says how long to wait (Retry-After). */
+  private noteLimit(owner: string, res: Response) {
+    const header = (name: string) => Number(res.headers.get(name) ?? NaN);
+    const wait = header("retry-after");
+    const [limit, remaining, reset] = [header("x-ratelimit-limit"), header("x-ratelimit-remaining"), header("x-ratelimit-reset")];
+    if ((res.status === 403 || res.status === 429) && wait > 0) this.limits.set(owner.toLowerCase(), { limit: limit || 1, remaining: 0, resetAt: (this.options.now?.() ?? Date.now()) + wait * 1000 });
+    else if (limit > 0 && remaining >= 0 && reset > 0) this.limits.set(owner.toLowerCase(), { limit, remaining, resetAt: reset * 1000 });
+  }
 
   private async forOwner(owner: string): Promise<HttpGitHubAppAuth | undefined> {
     const apps = this.options.apps();
@@ -376,6 +396,7 @@ export class HttpGitHubActivity implements GitHubActivityApi {
         ...(etag ? { "if-none-match": etag } : {}),
       },
     });
+    this.noteLimit(repo.owner, res);
     if (res.status === 304) return { items: [], etag, notModified: true };
     if (res.status === 404) return { items: [] };
     if (!res.ok) throw new Error(`GitHub GET ${path} returned ${res.status}: ${(await res.text()).slice(0, 300)}`);
@@ -406,6 +427,8 @@ export class HttpGitHubActivity implements GitHubActivityApi {
 /** Test double: fixed lists, filtered by `since` on update time like the real endpoints. */
 export class FakeGitHubActivity implements GitHubActivityApi {
   reviewCalls: number[] = [];
+  /** Per owner; tests set it to make a limit run low. */
+  limits: Record<string, GitHubRateLimit> = {};
   constructor(
     private readonly data: {
       repos?: { owner: string; name: string }[];
@@ -441,6 +464,9 @@ export class FakeGitHubActivity implements GitHubActivityApi {
   }
   async issueEvents() {
     return { items: this.data.issueEvents ?? [] };
+  }
+  rateLimit(owner: string) {
+    return this.limits[owner];
   }
 }
 

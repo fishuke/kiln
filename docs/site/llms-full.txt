@@ -4538,13 +4538,17 @@ Create the app (or token) on that server, not on github.com. On GitHub Enterpris
 
 Some deployments can only reach out: Kiln connects to GitHub, but GitHub cannot connect back, so it never delivers inbound webhooks. Set `KILN_GITHUB_POLL=1` and Kiln reads GitHub activity by polling instead, over the same outbound GitHub App connection, and feeds it into the same pipeline a webhook would. It needs a GitHub App (the webhook path is unaffected, and polling is off by default).
 
-Each poll reads, per installation and repository, the issues, pull requests, issue and pull-request-review comments, reviews and labels added to issues that changed since the last poll (REST `since` with conditional requests, so an unchanged poll is cheap). Labels come from the repository's issue events, so an **Issue labeled** trigger fires for a label added later and for one set when the issue was opened. It keeps a per-repository cursor in the store and emits each issue, comment, pull request, review and label once; a re-poll, or a webhook that also arrives, is dropped by the same delivery dedupe the webhook uses.
+Each poll reads, per installation and repository, the issues, pull requests, issue and pull-request-review comments, reviews and labels added to issues that changed since the last poll (REST `since` with conditional requests). Labels come from the repository's issue events, so an **Issue labeled** trigger fires for a label added later and for one set when the issue was opened. It keeps a per-repository cursor in the store and emits each issue, comment, pull request, review and label once; a re-poll, or a webhook that also arrives, is dropped by the same delivery dedupe the webhook uses.
 
 | Variable                        | Notes                                                                  |
 | ------------------------------- | ---------------------------------------------------------------------- |
 | `KILN_GITHUB_POLL`              | `1` turns polling on. Default off.                                     |
-| `KILN_GITHUB_POLL_INTERVAL_MS`  | How often to poll, in milliseconds (default 60000).                    |
+| `KILN_GITHUB_POLL_INTERVAL_MS`  | How often to poll the repositories of active factories, in milliseconds (default 60000). |
 | `KILN_GITHUB_POLL_LOOKBACK_MS`  | How far the first poll of a repository looks back, in milliseconds (default 3600000, one hour). |
+
+Repositories that active factories work on, or keep their definition in, are polled every interval. Other repositories the App can reach are polled every 30 minutes, so limit the App's installation to the repositories you need.
+
+Polling shares the App installation's hourly rate limit with the rest of Kiln. When less than 20% of it is left, Kiln stops polling that organization until the limit resets, so it can still open pull requests; the audit log shows `github_poll.paused`. On GHE.com most conditional requests count against the limit, because the lists contain signed avatar URLs that change. If polling pauses often, raise `KILN_GITHUB_POLL_INTERVAL_MS`.
 
 The first poll of a repository looks back one hour by default — widen `KILN_GITHUB_POLL_LOOKBACK_MS` to sweep up activity from while webhooks were never arriving; from then on Kiln follows the stored cursor. Webhooks stay the default where they can be delivered — they are immediate, where polling adds up to one interval of delay. See [ADR-023](../../adr/0023-github-polling.md).
 

@@ -7,14 +7,24 @@ type Payload = Record<string, any>;
 const DEFAULT_INTERVAL_MS = 60_000;
 /** How far the very first poll of a repository looks back (later polls follow the stored cursor). */
 const DEFAULT_LOOKBACK_MS = 60 * 60_000;
+/** How often a repository that no active factory works on is read. */
+const OTHER_REPOS_INTERVAL_MS = 30 * 60_000;
+/** The share of an owner's rate limit polling leaves for the rest of Kiln, such as opening pull requests. */
+const RATE_LIMIT_RESERVE = 0.2;
+/** Re-read this much before the last poll, for activity GitHub lists late. */
+const OVERLAP_MS = 60_000;
 const LAST_RUN = "_last_run";
 
 /**
  * Per-repository cursor: the newest update time seen on each stream (so re-polling an unchanged
- * repository emits nothing) and the ETag of each list (so GitHub answers 304 when nothing changed).
+ * repository emits nothing) and the ETag of each list (so GitHub can answer 304 when nothing changed).
+ * GHE.com signs the avatar URLs in a list with a token that changes, so there most non-empty lists cost a request.
  */
 type Cursor = {
   id: string;
+  /** When the last poll was tried, and when the last complete one started. */
+  triedAt?: string;
+  polledAt?: string;
   issues?: string;
   issueComments?: string;
   reviewComments?: string;
@@ -43,6 +53,9 @@ function high(prev: string | undefined, items: Payload[], field = "updated_at"):
  * an unchanged repository from re-emitting at all. Time comes from the injected clock, never `Date.now()`.
  */
 export class GitHubPoller {
+  /** Owners whose pause is already in the audit log. */
+  private readonly paused = new Set<string>();
+
   constructor(
     private readonly k: Kiln,
     private readonly api: GitHubActivityApi,
@@ -59,14 +72,18 @@ export class GitHubPoller {
     await this.poll();
   }
 
-  /** One full pass over every reachable repository. Returns how many deliveries were emitted. */
+  /** One pass over every reachable repository that is due, factories' first. Returns how many deliveries were emitted. */
   async poll(): Promise<{ emitted: number }> {
     let emitted = 0;
     const repos = await this.api.repositories().catch((err) => {
       this.k.audit("kiln", "github_poll.repositories_failed", "github", { error: String(err) });
       return [] as { owner: string; name: string }[];
     });
-    for (const repo of repos) {
+    const followed = this.followedRepos();
+    const isFollowed = (r: { owner: string; name: string }) => followed.has(`${r.owner}/${r.name}`.toLowerCase());
+    const due = repos.filter((r) => !isFollowed(r) && this.otherRepoDue(r));
+    for (const repo of [...repos.filter(isFollowed), ...due]) {
+      if (this.limitLow(repo.owner)) continue;
       try {
         emitted += await this.pollRepo(repo);
       } catch (err) {
@@ -76,6 +93,34 @@ export class GitHubPoller {
     return { emitted };
   }
 
+  /** The repositories active factories work on or keep their definition in (lower-case `owner/name`). */
+  private followedRepos(): Set<string> {
+    const keys = new Set<string>();
+    for (const f of this.k.defs.list()) {
+      if (f.status !== "active") continue;
+      const repos = f.appliedSha ? this.k.defs.resolved(f.appliedSha).factory.repositories : [];
+      for (const r of [...repos, ...(f.definitionRepo ? [f.definitionRepo] : [])]) keys.add(`${r.owner}/${r.name}`.toLowerCase());
+    }
+    return keys;
+  }
+
+  private otherRepoDue(repo: { owner: string; name: string }): boolean {
+    const last = this.k.store.get<Cursor>(C.githubPollCursors, `${repo.owner}/${repo.name}`)?.triedAt;
+    return !last || this.k.clock.now().getTime() - Date.parse(last) >= OTHER_REPOS_INTERVAL_MS;
+  }
+
+  /** Whether an owner's rate limit is down to the reserve and has not reset yet. */
+  private limitLow(owner: string): boolean {
+    const rate = this.api.rateLimit(owner);
+    if (!rate || rate.resetAt <= this.k.clock.now().getTime() || rate.remaining >= rate.limit * RATE_LIMIT_RESERVE) {
+      this.paused.delete(owner);
+      return false;
+    }
+    if (!this.paused.has(owner)) this.k.audit("kiln", "github_poll.paused", owner, { remaining: rate.remaining, limit: rate.limit, until: new Date(rate.resetAt).toISOString() });
+    this.paused.add(owner);
+    return true;
+  }
+
   private selfLogins(): string[] {
     const slugs = this.k.githubApp.list().map((a) => a.slug);
     return [GITHUB_BOT_HANDLE, `${GITHUB_BOT_HANDLE}[bot]`, "kiln-factory[bot]", ...slugs.flatMap((s) => [s, `${s}[bot]`])];
@@ -83,9 +128,13 @@ export class GitHubPoller {
 
   private async pollRepo(repo: { owner: string; name: string }): Promise<number> {
     const key = `${repo.owner}/${repo.name}`;
-    const cursor = this.k.store.get<Cursor>(C.githubPollCursors, key) ?? { id: key };
-    const floor = new Date(this.k.clock.now().getTime() - (this.opts.lookbackMs ?? DEFAULT_LOOKBACK_MS)).toISOString();
-    const next: Cursor = { ...cursor, etags: { ...cursor.etags } };
+    const now = this.k.clock.now();
+    const cursor: Cursor = { ...(this.k.store.get<Cursor>(C.githubPollCursors, key) ?? { id: key }), triedAt: now.toISOString() };
+    this.k.store.put(C.githubPollCursors, cursor);
+    // A stream with no activity yet has no cursor of its own: look back to the last complete poll when that is longer ago.
+    const lookback = now.getTime() - (this.opts.lookbackMs ?? DEFAULT_LOOKBACK_MS);
+    const floor = new Date(cursor.polledAt ? Math.min(lookback, Date.parse(cursor.polledAt) - OVERLAP_MS) : lookback).toISOString();
+    const next: Cursor = { ...cursor, polledAt: now.toISOString(), etags: { ...cursor.etags } };
     let count = 0;
 
     // Issues (the endpoint also returns pull requests, which the pulls stream handles).

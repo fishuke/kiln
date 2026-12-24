@@ -140,4 +140,62 @@ describe("GitHub poller", () => {
     await poller.poll();
     expect(seen).toEqual([]);
   });
+
+  it("polls a factory's repositories every interval and the others every 30 minutes (#95)", async () => {
+    const clock = new FakeClock();
+    const { kiln } = createTestKiln({ clock });
+    const factoryRepo = kiln.defs.resolved(kiln.defs.get("webapp")!.appliedSha!).factory.repositories[0]!;
+    const api = new FakeGitHubActivity({ repos: [{ owner: "other", name: "quiet" }, { owner: factoryRepo.owner, name: factoryRepo.name }] });
+    const read = vi.spyOn(api, "pullsUpdated");
+    const polled = () => (read.mock.calls.splice(0) as unknown as [{ name: string }][]).map(([r]) => r.name);
+    const poller = new GitHubPoller(kiln, api, { intervalMs: 60_000 });
+
+    await poller.tick();
+    expect(polled()).toEqual([factoryRepo.name, "quiet"]); // the factory's first
+    clock.advance(60_000);
+    await poller.tick();
+    expect(polled()).toEqual([factoryRepo.name]);
+    clock.advance(29 * 60_000);
+    await poller.tick();
+    expect(polled()).toEqual([factoryRepo.name, "quiet"]);
+  });
+
+  it("misses nothing in a repository polled less often than the look-back (#95)", async () => {
+    const clock = new FakeClock();
+    const { kiln } = createTestKiln({ clock });
+    const issues: Record<string, unknown>[] = [];
+    const api = new FakeGitHubActivity({ repos: [{ owner: "other", name: "quiet" }], issues });
+    const seen: string[] = [];
+    const poller = new GitHubPoller(kiln, api, { lookbackMs: 10 * 60_000, onDelivery: (events: IncomingEvent[]) => seen.push(...events.map((e) => e.event)) });
+
+    await poller.poll();
+    clock.advance(5 * 60_000);
+    const at = clock.now().toISOString();
+    issues.push({ number: 5, created_at: at, updated_at: at, title: "Early", body: "", html_url: "https://github.com/other/quiet/issues/5", user: { login: "alice" }, labels: [], assignees: [] });
+    clock.advance(25 * 60_000);
+    await poller.poll();
+    expect(seen).toEqual(["issue_created"]);
+  });
+
+  it("stops reading an owner's repositories while less than 20% of its rate limit is left, until the reset (#95)", async () => {
+    const clock = new FakeClock();
+    const { kiln } = createTestKiln({ clock });
+    const api = new FakeGitHubActivity({ repos: [{ owner: "busy", name: "a" }, { owner: "busy", name: "b" }, { owner: "calm", name: "c" }] });
+    const read = vi.spyOn(api, "pullsUpdated");
+    const polled = () => (read.mock.calls.splice(0) as unknown as [{ name: string }][]).map(([r]) => r.name);
+    const poller = new GitHubPoller(kiln, api);
+
+    api.limits.busy = { limit: 5000, remaining: 999, resetAt: clock.now().getTime() + 10 * 60_000 };
+    await poller.poll();
+    expect(polled()).toEqual(["c"]);
+    expect(kiln.auditLog().filter((a) => a.action === "github_poll.paused")).toHaveLength(1);
+
+    clock.advance(60_000);
+    await poller.poll();
+    expect(kiln.auditLog().filter((a) => a.action === "github_poll.paused")).toHaveLength(1); // once per pause
+
+    clock.advance(9 * 60_000);
+    await poller.poll();
+    expect(polled()).toEqual(["a", "b"]);
+  });
 });
